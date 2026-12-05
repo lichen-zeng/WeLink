@@ -6,12 +6,14 @@ import heapq
 import sys
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
+from functools import partial
 from itertools import islice
 from pathlib import Path
 
+from .enrollment import saved_credentials, selected_source
 from .native import NativeHistory
-from .storage import (CONTACT_DB, LIVE_ROOT, SESSION_DB, SQLITE_HEADER, Databases, HistoryError,
-                      account_stores, header, key_config, locate, shards)
+from .storage import (LIVE_ROOT, SQLITE_HEADER, Databases, HistoryError, account_stores, header,
+                      key_config, locate, required_databases, verify_credentials)
 from .transcript import TranscriptHistory
 
 
@@ -20,6 +22,7 @@ def _is_native(path):
 
 
 def status(source: Path | None = None, key_file: Path | None = None):
+    source, profile = selected_source(source)
     candidate = source.expanduser() if source is not None else LIVE_ROOT
     if candidate.name == "xwechat_files" and candidate.is_dir():
         accounts = account_stores(candidate)
@@ -29,19 +32,15 @@ def status(source: Path | None = None, key_file: Path | None = None):
     if not _is_native(path):
         reader = TranscriptHistory(path)
         return {"source_kind": "wechat_transcript", "exports": len(reader.chats)}
-    files = shards(path)
-    if not files:
-        raise HistoryError("unsupported_schema", "No message shards found in the selected database directory.")
+    files, metadata = required_databases(path)
     protected_shards = [p for p in files if header(p) != SQLITE_HEADER]
-    metadata = (path / CONTACT_DB, path / SESSION_DB)
-    protected = protected_shards + [p for p in metadata if p.is_file() and header(p) != SQLITE_HEADER]
+    protected = protected_shards + [p for p in metadata if header(p) != SQLITE_HEADER]
     access = "key_required" if protected else "plaintext_headers"
-    if protected and key_file is not None:
-        config = key_config(key_file)
-        for file in protected:
-            with ExitStack() as stack:
-                Databases(path, config, stack).open(file)
-        access = "unlocked"
+    if protected:
+        config = key_config(key_file) if key_file is not None else saved_credentials(path, profile)
+        if config:
+            verify_credentials(path, protected, config)
+            access = "unlocked"
     wals = [Path(str(p) + "-wal") for p in files]
     return {"source_kind": "wechat_database", "message_shards": len(files),
             "non_plaintext_shards": len(protected_shards), "shards_with_wal": sum(p.is_file() for p in wals),
@@ -50,10 +49,12 @@ def status(source: Path | None = None, key_file: Path | None = None):
 
 @contextmanager
 def open_history(source: Path | None = None, key_file: Path | None = None):
+    source, profile = selected_source(source)
     path = locate(source)
     with ExitStack() as stack:
         if _is_native(path):
-            yield NativeHistory(Databases(path, key_config(key_file), stack))
+            config = key_config(key_file) if key_file is not None else partial(saved_credentials, path, profile)
+            yield NativeHistory(Databases(path, config, stack))
         else:
             yield TranscriptHistory(path)
 

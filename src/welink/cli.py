@@ -14,12 +14,15 @@ from pathlib import Path
 
 from sqlcipher3 import dbapi2 as cipher
 
-from . import core
-from .storage import HistoryError
+from . import core, enrollment
+from .storage import HistoryError, key_config, parse_credentials
 
 
-def _error(code, message):
-    print(json.dumps({"error": {"code": code, "message": message}}, ensure_ascii=False), file=sys.stderr)
+def _error(code, message, details=None):
+    error = {"code": code, "message": message}
+    if details is not None:
+        error["details"] = details
+    print(json.dumps({"error": error}, ensure_ascii=False), file=sys.stderr)
 
 
 class Parser(argparse.ArgumentParser):
@@ -43,13 +46,24 @@ def _pagination(parser):
 
 def parser():
     root = Parser(prog="welink", description="Read local WeChat history. Every successful query returns JSON.",
-                  epilog="Try: welink status, then welink chats list. Use welink messages --help for timeline queries.")
+                  epilog="Start with welink init --help to enroll an encrypted account, then use welink chats list.")
     root.add_argument("--version", action="version", version=version("welink"))
     root.add_argument("--source", type=Path, default=os.getenv("WELINK_SOURCE"),
-                      help="account/db_storage, transcript ZIP/TXT, or export folder (default: WELINK_SOURCE or local WeChat)")
-    root.add_argument("--key-file", type=Path, default=os.getenv("WELINK_KEY_FILE"),
+                      help="account/db_storage, transcript ZIP/TXT, or export folder (default: WELINK_SOURCE, enrolled account, or local WeChat)")
+    root.add_argument("--key-file", type=Path,
                       help="local account passphrase file (hex) or database key map (JSON); default: WELINK_KEY_FILE")
     groups = root.add_subparsers(dest="group", required=True)
+    init = groups.add_parser("init", help="verify and save a native account for automatic queries",
+                             description="Enroll from a local credential or a provisioned wx-cli account. "
+                                         "By default, reuse the active account or check wx-cli's config. "
+                                         "macOS may ask you to authorize access to Keychain.")
+    init.add_argument("--source", type=Path, default=argparse.SUPPRESS, help="account directory or its db_storage")
+    init.add_argument("--app", type=Path, help="WeChat application bundle if installed in a nonstandard location")
+    inputs = init.add_mutually_exclusive_group()
+    inputs.add_argument("--key-file", type=Path, default=argparse.SUPPRESS, help="private credential file to enroll")
+    inputs.add_argument("--key-stdin", action="store_true", help="read a portable credential from a pipe")
+    inputs.add_argument("--from-wx-cli", nargs="?", const=enrollment.wx_cli_config(), type=Path, metavar="CONFIG",
+                        help="import the selected account from wx-cli's default or specified config")
     groups.add_parser("status", help="inspect source files and verify any supplied key against all encrypted chat databases")
     chat_cmds = groups.add_parser("chats", help="list conversations or find their exact IDs").add_subparsers(dest="command", required=True)
     _pagination(chat_cmds.add_parser("list", help="list available conversations"))
@@ -75,9 +89,22 @@ def parser():
 
 
 def main(argv=None):
-    args = parser().parse_args(argv)
+    command = parser()
+    args = command.parse_args(argv)
+    other_input = args.group == "init" and (args.key_stdin or args.from_wx_cli is not None)
+    if other_input and args.key_file:
+        command.error("choose one credential input")
+    if not other_input and args.key_file is None and os.getenv("WELINK_KEY_FILE"):
+        args.key_file = Path(os.environ["WELINK_KEY_FILE"])
     try:
-        if args.group == "status":
+        if args.group == "init":
+            credentials = key_config(args.key_file) if args.key_file is not None else None
+            if args.key_stdin:
+                if sys.stdin.isatty():
+                    raise HistoryError("key_file", "Pipe the credential on stdin or use a private --key-file.")
+                credentials = parse_credentials(sys.stdin.read())
+            result = enrollment.initialize(args.source, app=args.app, credentials=credentials, provider=args.from_wx_cli)
+        elif args.group == "status":
             result = core.status(args.source, args.key_file)
         else:
             with core.open_history(args.source, args.key_file) as history:
@@ -92,7 +119,7 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except HistoryError as exc:
-        _error(exc.code, str(exc))
+        _error(exc.code, str(exc), exc.details)
     except BrokenPipeError:
         return 0
     except PermissionError:

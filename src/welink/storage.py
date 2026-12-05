@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 import sys
+from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,9 +18,10 @@ from sqlcipher3 import dbapi2 as cipher
 
 
 class HistoryError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, details: dict | None = None):
         super().__init__(message)
         self.code = code
+        self.details = details
 
 
 LIVE_ROOT = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files"
@@ -28,8 +30,7 @@ SHARD_NAME = re.compile(r"message_([0-9]+)\.db\Z")
 CONTACT_DB = "contact/contact.db"
 SESSION_DB = "session/session.db"
 HEX_KEY = re.compile(r"[0-9a-fA-F]{64}")
-LOCKED_MESSAGE = ("Encrypted WeChat history. Supply a local --key-file, or select a readable "
-                  "database snapshot or WeChat transcript with --source.")
+LOCKED_MESSAGE = "Encrypted WeChat history. Run welink init or supply a local --key-file."
 
 
 def account_stores(root: Path) -> list[Path]:
@@ -67,6 +68,14 @@ def shards(root: Path) -> list[Path]:
     return sorted(files, key=lambda p: int(SHARD_NAME.fullmatch(p.name)[1]))
 
 
+def required_databases(root: Path) -> tuple[list[Path], list[Path]]:
+    messages = shards(root)
+    if not messages:
+        raise HistoryError("unsupported_schema", "No numbered message shards found in the selected database directory.")
+    metadata = [root / name for name in (CONTACT_DB, SESSION_DB) if (root / name).is_file()]
+    return messages, metadata
+
+
 def header(path: Path) -> bytes:
     with path.open("rb") as file:
         data = file.read(16)
@@ -79,22 +88,31 @@ def key_config(path: Path | None) -> dict:
     if path is None:
         return {}
     try:
-        contents = path.expanduser().read_text(encoding="utf-8").strip()
-        if HEX_KEY.fullmatch(contents):
-            return {"passphrase_hex": contents}
-        value = json.loads(contents)
-    except (OSError, ValueError):
+        return parse_credentials(path.expanduser().read_text(encoding="utf-8"))
+    except (OSError, UnicodeError):
         raise HistoryError("key_file", "Expected a local UTF-8 key file containing JSON or a 64-hex account passphrase.") from None
+
+
+def parse_credentials(contents: str) -> dict:
+    contents = contents.strip()
+    if HEX_KEY.fullmatch(contents):
+        return {"passphrase_hex": contents}
+    try:
+        value = json.loads(contents)
+    except (ValueError, RecursionError):
+        raise HistoryError("key_file", "Expected JSON or a 64-hex account passphrase.") from None
     if not isinstance(value, dict) or not value:
         raise HistoryError("key_file", "Expected an account passphrase or a database key map.")
     return value
 
 
-def database_key(config: dict, relative: str, salt: bytes) -> bytes:
+def database_key(config: dict, relative: str, salt: bytes, used: dict | None = None) -> bytes:
     password = config.get("passphrase_hex")
     if password is not None:
         if not isinstance(password, str) or not HEX_KEY.fullmatch(password):
             raise HistoryError("key_file", "passphrase_hex must encode exactly 32 bytes.")
+        if used is not None:
+            used["passphrase_hex"] = password.lower()
         return bytes.fromhex(password)
     salt_hex = ""
     if "keys" in config and "db_keys" not in config:
@@ -109,6 +127,8 @@ def database_key(config: dict, relative: str, salt: bytes) -> bytes:
             value = value.get("enc_key")
     if not isinstance(value, str) or not HEX_KEY.fullmatch(value):
         raise HistoryError("key_file", f"Missing or invalid 32-byte raw database key for {relative}.")
+    if used is not None:
+        used.setdefault("keys" if salt_hex else "db_keys", {})[salt_hex or relative] = value.lower()
     return f"x'{value}{salt_hex}'".encode("ascii")
 
 
@@ -152,17 +172,24 @@ def _snapshot(source: Path, stack: ExitStack) -> Path:
 
 
 class Databases:
-    def __init__(self, root: Path, config: dict, stack: ExitStack):
+    def __init__(self, root: Path, config: dict | Callable[[], dict], stack: ExitStack):
         self.root = root
         self.config = config
         self.stack = stack
         self.connections: dict[Path, sqlite3.Connection | cipher.Connection] = {}
 
-    def open(self, path: Path):
+    def _credentials(self) -> dict:
+        if callable(self.config):
+            self.config = self.config()
+        if not self.config:
+            raise HistoryError("key_required", LOCKED_MESSAGE)
+        return self.config
+
+    def open(self, path: Path, *, used_keys: dict | None = None):
         if path in self.connections:
             return self.connections[path]
-        if header(path) != SQLITE_HEADER and not self.config:
-            raise HistoryError("key_required", LOCKED_MESSAGE)
+        if header(path) != SQLITE_HEADER:
+            self._credentials()
         copy = _snapshot(path, self.stack)
         first = header(copy)
         driver = sqlite3 if first == SQLITE_HEADER else cipher
@@ -171,7 +198,7 @@ class Databases:
         self.stack.callback(db.close)
         if driver is cipher:
             db.execute("PRAGMA cipher_log_level=NONE")
-            db.set_key(database_key(self.config, path.relative_to(self.root).as_posix(), first))
+            db.set_key(database_key(self._credentials(), path.relative_to(self.root).as_posix(), first, used_keys))
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         try:
@@ -182,3 +209,11 @@ class Databases:
         db.row_factory = driver.Row
         self.connections[path] = db
         return db
+
+
+def verify_credentials(root: Path, files: list[Path], config: dict) -> dict:
+    used = {}
+    for file in files:
+        with ExitStack() as stack:
+            Databases(root, config, stack).open(file, used_keys=used)
+    return used

@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from keychain_fixture import disposable_keychain
 from sqlcipher3 import dbapi2 as cipher
 
 from welink import core, storage
@@ -176,6 +177,12 @@ class TimelineTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        vault = disposable_keychain()
+        vault.__enter__()
+        cls.addClassCleanup(vault.__exit__, None, None, None)
+
     def test_salt_key_map_and_new_message_shard(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "db_storage"

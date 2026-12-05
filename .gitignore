@@ -227,6 +227,8 @@ __marimo__/
 *.db
 *.db-*
 *.sqlite*
+*.keychain
+*.keychain-db
 *.zip
 db_storage/
 xwechat_files/

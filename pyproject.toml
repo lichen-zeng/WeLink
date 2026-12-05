@@ -4,13 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "welink"
-version = "0.1.0.dev2"
+version = "0.1.0.dev3"
 description = "Read and search local WeChat history from the shell"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "sqlcipher3==0.6.5",
     "backports.zstd==1.8.1; python_version < '3.14'",
+    "pyobjc-framework-Security==12.2.2; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa==12.2.2; sys_platform == 'darwin'",
+    "pyobjc-core==12.2.2; sys_platform == 'darwin'",
 ]
 
 [project.scripts]

@@ -1,8 +1,8 @@
 # WeLink
 
-Query locally persisted WeChat conversations from the shell. WeLink reads a Mac WeChat 4.x database snapshot using an existing key, a readable SQLite snapshot, or a WeChat TXT/ZIP transcript. Each query returns JSON. The Python query functions can also be called directly.
+Query locally persisted WeChat conversations from the shell. Enroll a Mac WeChat 4.x account once, then use `welink` from any directory to read its history as JSON. WeLink also reads SQLite snapshots and WeChat TXT/ZIP transcripts.
 
-**0.1.0.dev2 for macOS ARM64.** On WeChat 4.2.1 build 270604, WeLink found and snapshotted all six encrypted message shards while the client was running. No usable owner-saved key or readable history was found on the test Mac. Retrieval of that account's conversations remains the release gate. [Compatibility and verification](docs/compatibility.md)
+**0.1.0.dev3 for macOS ARM64.** Enrollment and automatic queries have been verified with encrypted synthetic accounts and disposable macOS Keychains. Earlier work located six encrypted shards on WeChat 4.2.1 build 270604. Retrieving a real historical message remains the release gate. [Compatibility and verification](docs/compatibility.md)
 
 ## Install
 
@@ -13,14 +13,30 @@ python3.14 -m venv .venv
 source .venv/bin/activate
 python -m pip install .
 welink --help
-welink status
 ```
+
+## Enroll an encrypted account
+
+Run `welink init` in a local Terminal. It identifies the application version and the account's database directory. With multiple accounts, use `welink status` before enrollment to list their directories. Pass the one you want to `welink init --source "/path/to/db_storage"`. Use `--app "/path/to/WeChat.app"` for a nonstandard installation.
+
+- **Existing wx-cli handoff.** On first enrollment, WeLink checks wx-cli's account configuration (normally `~/.config/wxcli/config.json`). It can import the portable key map or request the single Keychain item referenced by that configuration. macOS may ask you to approve the read. To refresh from wx-cli or select a specific config, use `welink init --from-wx-cli` or `welink init --from-wx-cli "/path/to/config.json"`. WeLink checks the account identity before requesting the item. [Upstream handoff implementation](https://github.com/r266-tech/wx-cli/blob/62b7e73627df3b9f02c5d3ba8ea7dca63708f233/internal/config/config.go)
+- **Supplied credential.** Use `welink init --key-file "/path/to/private/keys.json"`. A local provider can send the same format through a pipe to `welink init --key-stdin`. Keep key values out of command arguments and shell history.
+- **Fresh WeChat installation.** If there is no account credential or provisioned handoff, initialization returns `provisioning_required`. The missing component is an issuer of the existing WeChat database passphrase or matching per-database keys. The upstream Keychain handoff transfers credentials that already exist. No documented stock-client interface for issuing those credentials to WeLink was identified. [Upstream first-run report](https://github.com/r266-tech/wx-cli/pull/16)
+
+WeLink opens a private copy of every numbered message shard and each existing contact and session database before saving the selection. On success it stores the selected directory and verified credential material together in one macOS Keychain item. Re-enrolling replaces the active account. A failed verification leaves the last working enrollment usable. The macOS Keychain grants access to the Python executable running WeLink. Set `WELINK_KEYCHAIN` only if you want to use a specific existing macOS keychain file for both initialization and later commands.
+
+```sh
+welink status
+welink chats list --limit 5
+```
+
+Subsequent queries use the active account with the Keychain unlocked. A new message shard can require a refreshed per-database key map. Repeat enrollment with the updated input if WeLink reports a missing shard key.
 
 ## Select a history source
 
-**Local WeChat account.** With one account, WeLink discovers its `db_storage` folder automatically. For multiple accounts, `welink status` lists their paths. Select one with the global `--source` option or the `WELINK_SOURCE` environment variable.
+**Local WeChat account.** An explicit `--source` or `WELINK_SOURCE` takes precedence over the enrolled account. To list available account directories after enrollment, pass the parent `xwechat_files` folder to `welink --source DIR status`.
 
-**Encrypted databases.** Set `WELINK_KEY_FILE` to the path of a private file you already control, outside the checkout. Restrict its permissions to your account. WeLink accepts these saved formats.
+**Encrypted databases.** For a one-off query, pass a private `--key-file` or set `WELINK_KEY_FILE`. Keep the file outside the checkout and restrict its permissions to your account. WeLink accepts these portable formats.
 
 | File contents | Meaning |
 | --- | --- |
@@ -39,7 +55,7 @@ welink --source "/path/to/课程群.zip" messages recent --chat "课程群"
 
 ## Query a conversation from a shell agent
 
-Start with `welink status`. If it reports `key_required`, use an owner-provided key file or set `WELINK_SOURCE` to a readable history source. Keep these settings available to the shell that starts the agent. Use a small page of `chats search` to resolve the conversation, then pass the exact returned ID to message commands.
+Start with `welink status`. An enrolled encrypted account reports `unlocked`. Resolve the conversation with `chats search`, then pass the exact returned ID to message commands. If status reports `key_required`, the owner can run `welink init` in a local Terminal.
 
 ```sh
 welink chats list --limit 20
@@ -66,4 +82,4 @@ WeLink opens private temporary copies of native databases, including the WAL or 
 python -m unittest discover -s tests -v
 ```
 
-The reusable entry points are `welink.core.open_history`, `chats`, `messages` and `context`. Both upstream MIT notices ship in the wheel. [Upstream review](docs/compatibility.md) · [Message reader notice](src/welink/licenses/wx-cli-MIT.txt) · [Salt-indexed key map notice](src/welink/licenses/r266-wx-cli-MIT.txt)
+The reusable entry points include `welink.enrollment.initialize` and `welink.core.open_history`. The MIT-licensed PyObjC Security bindings call Apple's Keychain APIs. WeLink includes the MIT notices for its upstream reader fixture, salt-indexed key map and account handoff. [PyObjC](https://github.com/ronaldoussoren/pyobjc) · [Upstream review](docs/compatibility.md) · [Message reader notice](src/welink/licenses/wx-cli-MIT.txt) · [wx-cli notice](src/welink/licenses/r266-wx-cli-MIT.txt)
