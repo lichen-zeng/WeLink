@@ -8234,7 +8234,7 @@ func boundedReadSQLPage(q string, limit, offset int) (string, error) {
 	return "", fmt.Errorf("sql tool only accepts read-only SELECT/WITH/PRAGMA/EXPLAIN statements")
 }
 
-// parseTS accepts unix seconds or local-timezone date/datetime strings.
+// parseTS accepts Unix seconds, RFC 3339 timestamps, and local dates or times.
 // Empty input returns (0, nil). Invalid non-empty input returns an error
 // rather than silently falling back to 0 — that would surprise the caller
 // into returning unfiltered results.
@@ -8245,12 +8245,12 @@ func parseTS(s string) (int64, error) {
 	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 		return n, nil
 	}
-	for _, layout := range []string{"2006-01-02", "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+	for _, layout := range []string{time.RFC3339, "2006-01-02", "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
 		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
 			return t.Unix(), nil
 		}
 	}
-	return 0, fmt.Errorf("无法解析时间: %s (支持 unix秒 / 2006-01-02 / 2006-01-02T15:04:05 / 2006-01-02 15:04:05, 本地时区)", s)
+	return 0, fmt.Errorf("无法解析时间: %s (支持 RFC3339 / unix秒 / 本地日期时间 2006-01-02、2006-01-02T15:04:05 或 2006-01-02 15:04:05)", s)
 }
 
 // ──────────────────── zstd / field decode ────────────────────

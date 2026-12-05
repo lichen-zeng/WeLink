@@ -77,6 +77,15 @@ func TestParseTS_DateTime(t *testing.T) {
 	}
 }
 
+func TestParseTS_MessageTimeISO(t *testing.T) {
+	want := time.Date(2026, 12, 1, 0, 0, 30, 0, time.UTC).Unix()
+	for _, value := range []string{cliFormatUnixISO(want), "2026-12-01T00:00:30Z", "2026-12-01T05:45:30+05:45"} {
+		if got, err := parseTS(value); err != nil || got != want {
+			t.Errorf("parseTS(%q) = (%d, %v), want (%d, nil)", value, got, err, want)
+		}
+	}
+}
+
 func TestParseTS_DateTimeWithSpace(t *testing.T) {
 	got, err := parseTS("2026-04-16 12:30:45")
 	if err != nil {
