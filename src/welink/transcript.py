@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mimetypes
 import re
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -103,6 +104,14 @@ class TranscriptHistory:
                 meta["filename"] = filename
                 if len(members.get(filename, ())) == 1:
                     meta["archive_member"] = members[filename][0]
+            elif "/" in body and "\n" not in body:
+                reference = body.strip()
+                filename = PurePosixPath(reference).name
+                if reference in members.get(filename, ()):
+                    media_type, _ = mimetypes.guess_type(filename)
+                    category = (media_type or "").partition("/")[0]
+                    kind = category if category in ("image", "video") else "file"
+                    meta.update(filename=filename, archive_member=reference)
             items.append(Message(f"{chat.id}:{i + 1}", chat.id, timestamp, None, sender.strip(), kind,
                                  body, (timestamp, i + 1, 0, i + 1), metadata=meta))
         self._last_messages = sorted(items, key=lambda m: m.position)

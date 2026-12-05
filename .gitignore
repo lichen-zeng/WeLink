@@ -234,6 +234,9 @@ private/
 *keys.json
 *key-file.json
 *passphrase*.json
+passphrase.txt
+.greenbubbles-acquire/
+.wx-cli/
 聊天记录.txt
 Chat History.txt
 message.csv

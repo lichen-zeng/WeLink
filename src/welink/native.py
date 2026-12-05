@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .messages import Chat, Message, decode_content, describe, table_hash
-from .storage import Databases, HistoryError, SHARD_NAME, shards
+from .storage import CONTACT_DB, SESSION_DB, Databases, HistoryError, SHARD_NAME, shards
 
 
 def _columns(db, table):
@@ -43,7 +43,7 @@ class NativeHistory:
             cols = _columns(db, "Name2Id")
             if "user_name" in cols:
                 known_ids.update(r[0] for r in db.execute("SELECT user_name FROM Name2Id") if r[0])
-        contact_file = root / "contact/contact.db"
+        contact_file = root / CONTACT_DB
         if contact_file.is_file():
             db = databases.open(contact_file)
             cols = _columns(db, "contact")
@@ -57,7 +57,7 @@ class NativeHistory:
             if {"chat_room_name", "user_name", "display_name"} <= _columns(db, "chat_room"):
                 self.room_names = {(room, user): display for room, user, display in
                                    db.execute("SELECT chat_room_name, user_name, display_name FROM chat_room") if display}
-        session_file = root / "session/session.db"
+        session_file = root / SESSION_DB
         if session_file.is_file():
             db = databases.open(session_file)
             cols = _columns(db, "SessionTable")

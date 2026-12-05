@@ -48,9 +48,9 @@ def parser():
     root.add_argument("--source", type=Path, default=os.getenv("WELINK_SOURCE"),
                       help="account/db_storage, transcript ZIP/TXT, or export folder (default: WELINK_SOURCE or local WeChat)")
     root.add_argument("--key-file", type=Path, default=os.getenv("WELINK_KEY_FILE"),
-                      help="local JSON key file for encrypted databases (default: WELINK_KEY_FILE)")
+                      help="local account passphrase file (hex) or database key map (JSON); default: WELINK_KEY_FILE")
     groups = root.add_subparsers(dest="group", required=True)
-    groups.add_parser("status", help="inspect source headers and WAL presence without reading messages")
+    groups.add_parser("status", help="inspect source files and verify any supplied key against all encrypted chat databases")
     chat_cmds = groups.add_parser("chats", help="list conversations or find their exact IDs").add_subparsers(dest="command", required=True)
     _pagination(chat_cmds.add_parser("list", help="list available conversations"))
     find = chat_cmds.add_parser("search", help="find IDs, nicknames, aliases or remarks by substring")
@@ -78,7 +78,7 @@ def main(argv=None):
     args = parser().parse_args(argv)
     try:
         if args.group == "status":
-            result = core.status(args.source)
+            result = core.status(args.source, args.key_file)
         else:
             with core.open_history(args.source, args.key_file) as history:
                 if args.group == "chats":

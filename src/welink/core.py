@@ -10,7 +10,8 @@ from itertools import islice
 from pathlib import Path
 
 from .native import NativeHistory
-from .storage import LIVE_ROOT, Databases, HistoryError, SQLITE_HEADER, account_stores, header, key_config, locate, shards
+from .storage import (CONTACT_DB, LIVE_ROOT, SESSION_DB, SQLITE_HEADER, Databases, HistoryError,
+                      account_stores, header, key_config, locate, shards)
 from .transcript import TranscriptHistory
 
 
@@ -18,7 +19,7 @@ def _is_native(path):
     return path.is_dir() and (path.name == "db_storage" or (path / "message").is_dir())
 
 
-def status(source: Path | None = None):
+def status(source: Path | None = None, key_file: Path | None = None):
     candidate = source.expanduser() if source is not None else LIVE_ROOT
     if candidate.name == "xwechat_files" and candidate.is_dir():
         accounts = account_stores(candidate)
@@ -31,11 +32,20 @@ def status(source: Path | None = None):
     files = shards(path)
     if not files:
         raise HistoryError("unsupported_schema", "No message shards found in the selected database directory.")
-    protected = sum(header(p) != SQLITE_HEADER for p in files)
+    protected_shards = [p for p in files if header(p) != SQLITE_HEADER]
+    metadata = (path / CONTACT_DB, path / SESSION_DB)
+    protected = protected_shards + [p for p in metadata if p.is_file() and header(p) != SQLITE_HEADER]
+    access = "key_required" if protected else "plaintext_headers"
+    if protected and key_file is not None:
+        config = key_config(key_file)
+        for file in protected:
+            with ExitStack() as stack:
+                Databases(path, config, stack).open(file)
+        access = "unlocked"
     wals = [Path(str(p) + "-wal") for p in files]
     return {"source_kind": "wechat_database", "message_shards": len(files),
-            "non_plaintext_shards": protected, "shards_with_wal": sum(p.is_file() for p in wals),
-            "access": "key_required" if protected else "plaintext_headers"}
+            "non_plaintext_shards": len(protected_shards), "shards_with_wal": sum(p.is_file() for p in wals),
+            "access": access}
 
 
 @contextmanager

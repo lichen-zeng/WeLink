@@ -25,6 +25,9 @@ class HistoryError(Exception):
 LIVE_ROOT = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files"
 SQLITE_HEADER = b"SQLite format 3\0"
 SHARD_NAME = re.compile(r"message_([0-9]+)\.db\Z")
+CONTACT_DB = "contact/contact.db"
+SESSION_DB = "session/session.db"
+HEX_KEY = re.compile(r"[0-9a-fA-F]{64}")
 LOCKED_MESSAGE = ("Encrypted WeChat history. Supply a local --key-file, or select a readable "
                   "database snapshot or WeChat transcript with --source.")
 
@@ -76,27 +79,37 @@ def key_config(path: Path | None) -> dict:
     if path is None:
         return {}
     try:
-        value = json.loads(path.expanduser().read_text(encoding="utf-8"))
+        contents = path.expanduser().read_text(encoding="utf-8").strip()
+        if HEX_KEY.fullmatch(contents):
+            return {"passphrase_hex": contents}
+        value = json.loads(contents)
     except (OSError, ValueError):
-        raise HistoryError("key_file", "Cannot read the local UTF-8 JSON key file.") from None
+        raise HistoryError("key_file", "Expected a local UTF-8 key file containing JSON or a 64-hex account passphrase.") from None
     if not isinstance(value, dict) or not value:
-        raise HistoryError("key_file", "Expected a JSON object containing passphrase_hex or db_keys.")
+        raise HistoryError("key_file", "Expected an account passphrase or a database key map.")
     return value
 
 
-def database_key(config: dict, relative: str) -> bytes:
+def database_key(config: dict, relative: str, salt: bytes) -> bytes:
     password = config.get("passphrase_hex")
     if password is not None:
-        if not isinstance(password, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", password):
+        if not isinstance(password, str) or not HEX_KEY.fullmatch(password):
             raise HistoryError("key_file", "passphrase_hex must encode exactly 32 bytes.")
         return bytes.fromhex(password)
-    keys = config.get("db_keys", config)
-    value = keys.get(relative) if isinstance(keys, dict) else None
-    if isinstance(value, dict):
-        value = value.get("enc_key")
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+    salt_hex = ""
+    if "keys" in config and "db_keys" not in config:
+        # r266-tech/wx-cli schema 2 indexes derived keys by the database header salt.
+        salt_hex = salt.hex()
+        keys = config["keys"]
+        value = keys.get(salt_hex) if isinstance(keys, dict) else None
+    else:
+        keys = config.get("db_keys", config)
+        value = keys.get(relative) if isinstance(keys, dict) else None
+        if isinstance(value, dict):
+            value = value.get("enc_key")
+    if not isinstance(value, str) or not HEX_KEY.fullmatch(value):
         raise HistoryError("key_file", f"Missing or invalid 32-byte raw database key for {relative}.")
-    return b"x'" + value.encode("ascii") + b"'"
+    return f"x'{value}{salt_hex}'".encode("ascii")
 
 
 def _signature(path: Path):
@@ -158,7 +171,7 @@ class Databases:
         self.stack.callback(db.close)
         if driver is cipher:
             db.execute("PRAGMA cipher_log_level=NONE")
-            db.set_key(database_key(self.config, path.relative_to(self.root).as_posix()))
+            db.set_key(database_key(self.config, path.relative_to(self.root).as_posix(), first))
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         try:

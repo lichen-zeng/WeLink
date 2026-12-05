@@ -176,6 +176,64 @@ class TimelineTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_salt_key_map_and_new_message_shard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "db_storage"
+            key_file = Path(folder) / "config.json"
+            keys = {}
+            def add_shard(number, body):
+                path = root / f"message/message_{number}.db"
+                raw = secrets.token_hex(32)
+                create_shard(path, ROOM, [ROOM, FRIEND], [(1, 11 + number, 1, 1, 2, T + number, body, 0)],
+                             key=f"x'{raw}'".encode("ascii"))
+                keys[storage.header(path).hex()] = raw
+
+            add_shard(0, "first event")
+            key_file.write_text(json.dumps({"schema_version": 2, "keys": keys}))
+            self.assertEqual(core.status(root, key_file)["access"], "unlocked")
+            add_shard(2, "later event")
+            original = source_fingerprints(root)
+            for args in [("status",), ("chats", "list"), ("messages", "recent", "--chat", ROOM)]:
+                result = cli("--source", root, *args, WELINK_KEY_FILE=str(key_file))
+                self.assertEqual(result.returncode, 1)
+                error = json.loads(result.stderr)["error"]
+                self.assertEqual(error["code"], "key_file")
+                self.assertIn("message/message_2.db", error["message"])
+                self.assertEqual(result.stdout, "")
+                for secret in [*keys, *keys.values()]:
+                    self.assertNotIn(secret, result.stderr)
+
+            key_file.write_text(json.dumps({"schema_version": 2, "keys": keys}))
+            result = cli("--source", root, "--key-file", key_file, "messages", "recent", "--chat", ROOM)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([m["content"] for m in json.loads(result.stdout)["items"]], ["first event", "later event"])
+            self.assertEqual(core.status(root, key_file)["access"], "unlocked")
+            self.assertEqual(original, source_fingerprints(root))
+
+    def test_hex_passphrase_and_encrypted_metadata(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "db_storage"
+            create_shard(root / "message/message_0.db", ROOM, [ROOM], [])
+            password = b"\0" + secrets.token_bytes(31)
+            key_file = Path(folder) / "passphrase.txt"
+            key_file.write_bytes(password.hex().upper().encode("ascii") + b"\r\n")
+            for relative, table in [(storage.CONTACT_DB, "contact"), (storage.SESSION_DB, "SessionTable")]:
+                with closing(open_db(root / relative, password)) as db:
+                    db.execute(f"CREATE TABLE {table}(username TEXT)")
+                    db.commit()
+            status = core.status(root)
+            self.assertEqual((status["non_plaintext_shards"], status["access"]), (0, "key_required"))
+            result = cli("--source", root, "status", WELINK_KEY_FILE=str(key_file))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["access"], "unlocked")
+            with core.open_history(root, key_file) as h:
+                self.assertEqual(core.chats(h)["items"][0]["id"], ROOM)
+            key_file.write_text(secrets.token_hex(32))
+            result = cli("--source", root, "status", WELINK_KEY_FILE=str(key_file))
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stderr)["error"]["code"], "unlock_failed")
+            self.assertEqual(result.stdout, "")
+
     def test_encrypted_live_wal_and_uncommitted_row(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "db_storage"
@@ -275,6 +333,18 @@ class SourceTests(unittest.TestCase):
             unsupported.write_text("not a timestamped chat")
             with core.open_history(unsupported) as h, self.assertRaisesRegex(HistoryError, "timestamp"):
                 core.messages(h, chat="other")
+
+    def test_export_member_as_message_body(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.zip"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("聊天记录.txt", "·A\n2026年12月1日 09:00\nimages/photo.png\n\n"
+                                 "·B\n2026年12月1日 09:01\nother/photo.png")
+                archive.writestr("images/photo.png", b"fixture")
+            with core.open_history(path) as h:
+                first, second = core.messages(h, chat="sample")["items"]
+                self.assertEqual((first["type"], first["metadata"]["archive_member"]), ("image", "images/photo.png"))
+                self.assertEqual((second["type"], second["content"]), ("text", "other/photo.png"))
 
 
 if __name__ == "__main__":
