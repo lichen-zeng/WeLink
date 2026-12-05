@@ -5,6 +5,8 @@ from __future__ import annotations
 import heapq
 import re
 from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
 
 from .messages import Chat, Message, decode_content, describe, table_hash
 from .storage import Databases, HistoryError, SHARD_NAME, shards
@@ -27,6 +29,7 @@ class NativeHistory:
         if not files:
             raise HistoryError("unsupported_schema", "No message/message_N.db shards in this source.")
         self.contacts: dict[str, tuple] = {}
+        self.room_names = {}
         self.tables: dict[str, list] = defaultdict(list)
         sessions: dict[str, int | None] = {}
         known_ids = set()
@@ -51,6 +54,9 @@ class NativeHistory:
                 if row[0]:
                     self.contacts[row[0]] = tuple(row[1:])
             known_ids.update(self.contacts)
+            if {"chat_room_name", "user_name", "display_name"} <= _columns(db, "chat_room"):
+                self.room_names = {(room, user): display for room, user, display in
+                                   db.execute("SELECT chat_room_name, user_name, display_name FROM chat_room") if display}
         session_file = root / "session/session.db"
         if session_file.is_file():
             db = databases.open(session_file)
@@ -73,7 +79,7 @@ class NativeHistory:
                 kind = "unknown"
             elif chat_id.startswith("gh_"):
                 kind = "official_account"
-            self.chats[chat_id] = Chat(chat_id, remark or nick or chat_id, kind, nick, remark, alias, sessions.get(chat_id))
+            self.chats[chat_id] = Chat(chat_id, remark or nick or alias or chat_id, kind, nick, remark, alias, sessions.get(chat_id))
 
     @staticmethod
     def _hash(chat):
@@ -107,23 +113,44 @@ class NativeHistory:
                f'ORDER BY m.create_time {order}, {sequence} {order}, m.local_id {order}')
         for local, raw_type, timestamp, data, seq, sender_id, server, marker, compressed in db.execute(sql, params):
             body, issue = decode_content(data or compressed, marker)
+            mapped_sender = sender_id
             if chat.kind == "group" and body:
                 prefix, split, rest = body.partition(":\n")
-                if split and (prefix == sender_id or (
-                    sender_id in (None, chat.id) and (prefix in self.contacts or re.fullmatch(r"wxid_[\w-]+", prefix))
-                )):
+                if split and (prefix == sender_id or re.fullmatch(r"wxid_[\w-]+", prefix)
+                              or (sender_id in (None, chat.id) and prefix in self.contacts)):
                     sender_id, body = prefix, rest
             if chat.kind == "group" and sender_id == chat.id:
                 sender_id = None
             kind, body, meta = describe(raw_type, body)
             if issue:
                 meta["content_status"] = issue
-            nick, remark, _, small, large = self.contacts.get(sender_id, (None,) * 5)
-            if small or large:
-                meta["sender_avatar"] = small or large
+            if mapped_sender and mapped_sender != sender_id:
+                meta["mapped_sender_id"] = mapped_sender
+            nick, remark, alias, small, large = self.contacts.get(sender_id, (None,) * 5)
+            group_name = self.room_names.get((chat.id, sender_id))
+            for key, value in (("sender_nickname", nick), ("sender_remark", remark),
+                               ("group_nickname", group_name), ("sender_avatar", small or large)):
+                if value:
+                    meta[key] = value
+            if kind == "file" and meta.get("filename"):
+                self._file_reference(timestamp, meta)
             yield Message(f"m:{digest}:{number}:{local}", chat.id, timestamp, sender_id,
-                          remark or nick or sender_id, kind, body, (timestamp, seq, number, local),
+                          group_name or remark or nick or alias or sender_id, kind, body, (timestamp, seq, number, local),
                           str(server) if server else None, str(raw_type), meta)
+
+    def _file_reference(self, timestamp, meta):
+        name = meta["filename"]
+        if Path(name).name != name or name in (".", "..") or "\x00" in name:
+            return
+        month = datetime.fromtimestamp(timestamp).strftime("%Y-%m")
+        root = self.databases.root.parent / "msg/file"
+        path = root / month / name
+        try:
+            if path.resolve().is_relative_to(root.resolve()) and path.is_file():
+                if "size_bytes" not in meta or path.stat().st_size == meta["size_bytes"]:
+                    meta["local_path_candidate"] = str(path)
+        except (OSError, RuntimeError):
+            pass  # An unavailable attachment still has a timeline entry.
 
     def stream(self, chat, since=None, until=None, reverse=False, boundary=None):
         streams = (self._rows(chat, n, db, since, until, reverse, boundary)

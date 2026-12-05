@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import heapq
+import sys
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from itertools import islice
 from pathlib import Path
 
 from .native import NativeHistory
-from .storage import Databases, HistoryError, SQLITE_HEADER, header, key_config, locate, shards
+from .storage import LIVE_ROOT, Databases, HistoryError, SQLITE_HEADER, account_stores, header, key_config, locate, shards
 from .transcript import TranscriptHistory
 
 
@@ -18,6 +19,11 @@ def _is_native(path):
 
 
 def status(source: Path | None = None):
+    candidate = source.expanduser() if source is not None else LIVE_ROOT
+    if candidate.name == "xwechat_files" and candidate.is_dir():
+        accounts = account_stores(candidate)
+        if len(accounts) > 1:
+            return {"source_kind": "wechat_accounts", "accounts": [str(p.resolve()) for p in accounts]}
     path = locate(source)
     if not _is_native(path):
         reader = TranscriptHistory(path)
@@ -42,14 +48,18 @@ def open_history(source: Path | None = None, key_file: Path | None = None):
             yield TranscriptHistory(path)
 
 
-def _page(items, limit, offset):
-    if not 1 <= limit <= 200 or offset < 0:
+def _check_page(limit, offset):
+    if not 1 <= limit <= 200 or not 0 <= offset <= sys.maxsize - 201:
         raise HistoryError("invalid_range", "Use a limit from 1 to 200 and a nonnegative offset.")
+
+
+def _page(items, limit, offset):
     page = list(islice(items, offset, offset + limit + 1))
     return page[:limit], offset + limit if len(page) > limit else None
 
 
 def chats(history, keyword="", limit=50, offset=0):
+    _check_page(limit, offset)
     needle = keyword.casefold()
     matched = (chat for chat in history.chats.values() if any(needle in n.casefold() for n in chat.names()))
     ordered = sorted(matched, key=lambda c: (-(c.last_session_time or 0), c.name.casefold(), c.id))
@@ -71,8 +81,7 @@ def resolve_chat(history, selector):
 def messages(history, *, chat=None, keyword=None, since=None, until=None, recent=False, limit=50, offset=0):
     if since is not None and until is not None and since >= until:
         raise HistoryError("invalid_range", "--until must be later than --since.")
-    if not 1 <= limit <= 200 or offset < 0:
-        raise HistoryError("invalid_range", "Use a limit from 1 to 200 and a nonnegative offset.")
+    _check_page(limit, offset)
     if keyword is not None and not keyword.strip():
         raise HistoryError("empty_keyword", "Enter a nonempty search term.")
     needle = keyword.casefold() if keyword is not None else None

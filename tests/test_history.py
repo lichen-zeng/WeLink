@@ -16,7 +16,7 @@ from zipfile import ZipFile
 from sqlcipher3 import dbapi2 as cipher
 
 from welink import core, storage
-from welink.messages import zstd
+from welink.messages import decode_content, describe, zstd
 from welink.storage import HistoryError
 
 
@@ -135,6 +135,25 @@ class TimelineTests(unittest.TestCase):
         with core.open_history(self.root) as h, self.assertRaisesRegex(HistoryError, "lacks"):
             core.messages(h, chat=chat.id)
 
+    def test_quoted_article_sender_prefix_and_file_reference(self):
+        file = self.root / "message/message_2.db"
+        folder = self.root.parent / "msg/file" / datetime.fromtimestamp(T).strftime("%Y-%m")
+        folder.mkdir(parents=True)
+        (folder / "sample.pdf").write_bytes(b"fixture")
+        xml = '<msg><appmsg><title>sample.pdf</title><type>6</type><appattach><totallen>7</totallen></appattach></appmsg></msg>'
+        quote = ('<msg><appmsg><type>57</type><title>reply</title><refermsg><fromusr>sample_member</fromusr>'
+                 '<content><msg><appmsg><title>Article in the group</title></appmsg></msg></content></refermsg></appmsg></msg>')
+        create_shard(file, ROOM, [ROOM, "sample_member"], [
+            (1, 11, 1, 70, 2, T, "wxid_other_member:\nAgenda", 0),
+            (2, 12, 49, 71, 2, T, xml, 0), (3, 13, 49, 72, 2, T, quote, 0)])
+        with core.open_history(self.root) as h:
+            rows = core.messages(h, chat=ROOM, since=T, until=T + 1)["items"][-3:]
+            self.assertEqual(rows[0]["sender_id"], "wxid_other_member")
+            self.assertEqual(rows[0]["metadata"]["mapped_sender_id"], "sample_member")
+            self.assertTrue((folder / "sample.pdf").samefile(rows[1]["metadata"]["local_path_candidate"]))
+            self.assertEqual(rows[2]["metadata"]["quote"]["content"], "Article in the group")
+            self.assertEqual(len(core.messages(h, keyword="article in the group")["items"]), 1)
+
     def test_cli_agent_question_and_errors(self):
         result = cli("chats", "search", "Reading", WELINK_SOURCE=str(self.root))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -178,12 +197,16 @@ class SourceTests(unittest.TestCase):
                     self.assertEqual([r["content"] for r in core.messages(h, chat=ROOM)["items"]], ["committed in WAL"])
                 self.assertEqual(original, source_fingerprints(root))
                 writer.rollback()
+                writer.execute(sql, (2, 2, 2, T + 1, "committed later"))
+                writer.commit()
+                with core.open_history(root, keys) as h:
+                    self.assertEqual(core.messages(h, chat=ROOM, recent=True, limit=1)["items"][0]["content"], "committed later")
             with path.open("rb") as file:
                 salt = file.read(16)
             raw = hashlib.pbkdf2_hmac("sha512", password, salt, 256000, 32)
             keys.write_text(json.dumps({"db_keys": {"message/message_0.db": raw.hex()}}))
             with core.open_history(root, keys) as h:
-                self.assertEqual(len(core.messages(h, chat=ROOM)["items"]), 1)
+                self.assertEqual(len(core.messages(h, chat=ROOM)["items"]), 2)
             for config, code in [(None, "key_required"), ({"passphrase_hex": "z" * 64}, "key_file"),
                                  ({"passphrase_hex": secrets.token_hex(32)}, "unlock_failed")]:
                 args = ["--source", root, "chats", "list"]
@@ -208,6 +231,29 @@ class SourceTests(unittest.TestCase):
                 copied = storage._snapshot(path, stack)
                 self.assertEqual(copied.read_bytes(), b"second version")
             self.assertFalse(copied.exists())
+
+    def test_multiple_accounts_need_an_explicit_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "xwechat_files"
+            for user in ("account-a", "account-b"):
+                (root / user / "db_storage").mkdir(parents=True)
+            self.assertEqual(len(core.status(root)["accounts"]), 2)
+            with self.assertRaisesRegex(HistoryError, "Select one account"):
+                storage.locate(root)
+
+    def test_upstream_zstd_fixture(self):
+        # Published synthetic SQL from pandorafuture/wx-cli, under its MIT license.
+        fixture = Path(__file__).parent / "fixtures/wx-cli-zstd.sql"
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE fixture_messages(sort_seq, server_id, local_type, sender, talker, create_time, message_content, wcdb_ct)")
+            db.executescript(fixture.read_text())
+            raw_type, data, marker = db.execute("SELECT local_type, message_content, wcdb_ct FROM fixture_messages").fetchone()
+        body, issue = decode_content(data, marker)
+        kind, text, metadata = describe(raw_type, body)
+        self.assertIsNone(issue)
+        self.assertEqual(kind, "link")
+        self.assertIn("Test Article Link", text)
+        self.assertEqual(metadata["url"], "https://example.com/test-article")
 
     def test_export_multiline_context_and_attachments(self):
         with tempfile.TemporaryDirectory() as folder:

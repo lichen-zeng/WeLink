@@ -113,7 +113,7 @@ def describe(raw_type: int, body: str | None):
     app = root if root.tag == "appmsg" else root.find(".//appmsg")
     if app is not None:
         subtype_text = app.findtext("type", "")
-        if subtype_text.strip().isdigit():
+        if re.fullmatch(r"[0-9]{1,10}", subtype_text.strip()):
             subtype = int(subtype_text)
             meta["subtype"] = subtype
         kind = APP_TYPES.get(subtype, kind)
@@ -123,17 +123,32 @@ def describe(raw_type: int, body: str | None):
             meta["url"] = url
         if kind == "file" and title:
             meta["filename"] = title
+            size = app.findtext("appattach/totallen", "").strip()
+            if size.isascii() and size.isdigit() and len(size) <= 18:
+                meta["size_bytes"] = int(size)
         quote = app.find("refermsg")
         if quote is not None:
-            meta["quote"] = {k: quote.findtext(v) for k, v in
-                             (("server_id", "svrid"), ("sender", "displayname"), ("content", "content"))
-                             if quote.findtext(v)}
+            ref = {k: quote.findtext(v) for k, v in
+                   (("server_id", "svrid"), ("sender", "displayname"), ("sender_id", "fromusr"), ("content", "content"))
+                   if quote.findtext(v)}
+            nested_title = quote.findtext("content/.//appmsg/title")
+            if nested_title:
+                ref["content"] = nested_title
+            meta["quote"] = ref
         return kind, "\n".join(dict.fromkeys(x for x in (title, description) if x)) or None, meta
     if base in (10000, 10002):
+        kind = {"revokemsg": "recall", "pat": "nudge"}.get(root.get("type"), kind)
         for tag in ("replacemsg", "plain", "content", "template"):
             text = root.findtext(".//" + tag)
             if text:
                 return kind, text, meta
+    media_tag = {3: "img", 34: "voicemsg", 43: "videomsg", 47: "emoji"}.get(base)
+    if media_tag:
+        media = root if root.tag == media_tag else root.find(".//" + media_tag)
+        if media is not None:
+            for attr in ("md5", "length", "width", "height", "playlength", "voicelength"):
+                if media.get(attr):
+                    meta[attr] = media.get(attr)
     if base == 48:
         location = root if root.tag == "location" else root.find(".//location")
         if location is not None:

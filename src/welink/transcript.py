@@ -14,7 +14,7 @@ from .storage import HistoryError
 TITLES = {"聊天记录.txt", "聊天記錄.txt", "chat history.txt", "chat_history.txt"}
 MAX_TEXT = 64 * 1024 * 1024
 ENTRY = re.compile(
-    r"^[·•]([^\n]+)\n(\d{4})[年/-](\d{1,2})[月/-](\d{1,2})日?\s+"
+    r"^[·•]([^\n]+)\n(\d{4})[年/-](\d{1,2})[月/-](\d{1,2})日?[ \t]+"
     r"(\d{1,2}):(\d{2})(?::(\d{2}))?[ \t]*$", re.M
 )
 LABELS = {
@@ -71,6 +71,8 @@ class TranscriptHistory:
             raise HistoryError("source_missing", "Expected a db_storage folder or timestamped WeChat TXT/ZIP exports.")
         self.files = {}
         self.chats = {}
+        self._last_chat = None
+        self._last_messages = []
         for file in files:
             chat_id = "export:" + table_hash(file.name)
             name = file.parent.name if file.name.casefold() in TITLES else file.stem
@@ -78,6 +80,8 @@ class TranscriptHistory:
             self.files[chat_id] = file
 
     def _messages(self, chat):
+        if chat.id == self._last_chat:
+            return self._last_messages
         text, members = _read_export(self.files[chat.id])
         entries = list(ENTRY.finditer(text))
         if not entries:
@@ -101,10 +105,14 @@ class TranscriptHistory:
                     meta["archive_member"] = members[filename][0]
             items.append(Message(f"{chat.id}:{i + 1}", chat.id, timestamp, None, sender.strip(), kind,
                                  body, (timestamp, i + 1, 0, i + 1), metadata=meta))
-        return items
+        self._last_messages = sorted(items, key=lambda m: m.position)
+        self._last_chat = chat.id
+        return self._last_messages
 
     def stream(self, chat, since=None, until=None, reverse=False, boundary=None):
-        messages = sorted(self._messages(chat), key=lambda m: m.position, reverse=reverse)
+        messages = self._messages(chat)
+        if reverse:
+            messages = reversed(messages)
         return (m for m in messages if (since is None or m.timestamp >= since)
                 and (until is None or m.timestamp < until)
                 and (boundary is None or (m.position < boundary if reverse else m.position > boundary)))

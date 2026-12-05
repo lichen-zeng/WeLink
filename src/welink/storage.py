@@ -25,6 +25,8 @@ class HistoryError(Exception):
 LIVE_ROOT = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files"
 SQLITE_HEADER = b"SQLite format 3\0"
 SHARD_NAME = re.compile(r"message_([0-9]+)\.db\Z")
+LOCKED_MESSAGE = ("Encrypted WeChat history. Supply a local --key-file, or select a readable "
+                  "database snapshot or WeChat transcript with --source.")
 
 
 def account_stores(root: Path) -> list[Path]:
@@ -83,8 +85,6 @@ def key_config(path: Path | None) -> dict:
 
 
 def database_key(config: dict, relative: str) -> bytes:
-    if not config:
-        raise HistoryError("key_required", "Encrypted WeChat history. Supply a local --key-file, or select a readable database snapshot or WeChat transcript with --source.")
     password = config.get("passphrase_hex")
     if password is not None:
         if not isinstance(password, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", password):
@@ -143,13 +143,13 @@ class Databases:
         self.root = root
         self.config = config
         self.stack = stack
-        self.connections: dict[Path, sqlite3.Connection] = {}
+        self.connections: dict[Path, sqlite3.Connection | cipher.Connection] = {}
 
     def open(self, path: Path):
         if path in self.connections:
             return self.connections[path]
         if header(path) != SQLITE_HEADER and not self.config:
-            database_key({}, path.name)
+            raise HistoryError("key_required", LOCKED_MESSAGE)
         copy = _snapshot(path, self.stack)
         first = header(copy)
         driver = sqlite3 if first == SQLITE_HEADER else cipher
