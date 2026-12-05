@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools==82.0.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "welink"
+version = "0.1.0.dev1"
+description = "Read and search local WeChat history from the shell"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "sqlcipher3==0.6.5",
+    "backports.zstd==1.8.1; python_version < '3.14'",
+]
+
+[project.scripts]
+welink = "welink.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+welink = ["licenses/*.txt"]

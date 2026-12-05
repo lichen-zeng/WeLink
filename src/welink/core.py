@@ -1,0 +1,109 @@
+"""Interface-independent conversation and timeline queries."""
+
+from __future__ import annotations
+
+import heapq
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict
+from itertools import islice
+from pathlib import Path
+
+from .native import NativeHistory
+from .storage import Databases, HistoryError, SQLITE_HEADER, header, key_config, locate, shards
+from .transcript import TranscriptHistory
+
+
+def _is_native(path):
+    return path.is_dir() and (path.name == "db_storage" or (path / "message").is_dir())
+
+
+def status(source: Path | None = None):
+    path = locate(source)
+    if not _is_native(path):
+        reader = TranscriptHistory(path)
+        return {"source_kind": "wechat_transcript", "exports": len(reader.chats)}
+    files = shards(path)
+    if not files:
+        raise HistoryError("unsupported_schema", "No message shards found in the selected database directory.")
+    protected = sum(header(p) != SQLITE_HEADER for p in files)
+    wals = [Path(str(p) + "-wal") for p in files]
+    return {"source_kind": "wechat_database", "message_shards": len(files),
+            "non_plaintext_shards": protected, "shards_with_wal": sum(p.is_file() for p in wals),
+            "access": "key_required" if protected else "plaintext_headers"}
+
+
+@contextmanager
+def open_history(source: Path | None = None, key_file: Path | None = None):
+    path = locate(source)
+    with ExitStack() as stack:
+        if _is_native(path):
+            yield NativeHistory(Databases(path, key_config(key_file), stack))
+        else:
+            yield TranscriptHistory(path)
+
+
+def _page(items, limit, offset):
+    if not 1 <= limit <= 200 or offset < 0:
+        raise HistoryError("invalid_range", "Use a limit from 1 to 200 and a nonnegative offset.")
+    page = list(islice(items, offset, offset + limit + 1))
+    return page[:limit], offset + limit if len(page) > limit else None
+
+
+def chats(history, keyword="", limit=50, offset=0):
+    needle = keyword.casefold()
+    matched = (chat for chat in history.chats.values() if any(needle in n.casefold() for n in chat.names()))
+    ordered = sorted(matched, key=lambda c: (-(c.last_session_time or 0), c.name.casefold(), c.id))
+    page, following = _page(ordered, limit, offset)
+    return {"items": [asdict(c) for c in page], "next_offset": following}
+
+
+def resolve_chat(history, selector):
+    if selector in history.chats:
+        return history.chats[selector]
+    matches = [c for c in history.chats.values() if selector.casefold() in [s.casefold() for s in c.names()]]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise HistoryError("ambiguous_chat", "Multiple chats have that name. Use chats search and select an exact ID.")
+    raise HistoryError("chat_not_found", "No exact chat ID or name matches. Use chats search to find its ID.")
+
+
+def messages(history, *, chat=None, keyword=None, since=None, until=None, recent=False, limit=50, offset=0):
+    if since is not None and until is not None and since >= until:
+        raise HistoryError("invalid_range", "--until must be later than --since.")
+    if not 1 <= limit <= 200 or offset < 0:
+        raise HistoryError("invalid_range", "Use a limit from 1 to 200 and a nonnegative offset.")
+    if keyword is not None and not keyword.strip():
+        raise HistoryError("empty_keyword", "Enter a nonempty search term.")
+    needle = keyword.casefold() if keyword is not None else None
+
+    def matched(conversation):
+        stream = history.stream(conversation, since, until, reverse=recent)
+        return (m for m in stream if needle is None or m.matches(needle))
+
+    if chat is not None:
+        ordered = matched(resolve_chat(history, chat))
+    elif needle is not None:
+        # Scan one conversation at a time; keep only candidates needed for this page.
+        size = offset + limit + 1
+        candidates = (m for c in history.chats.values() for m in islice(matched(c), size))
+        select = heapq.nlargest if recent else heapq.nsmallest
+        ordered = select(size, candidates, key=lambda m: (m.position, m.chat_id))
+    else:
+        raise HistoryError("chat_required", "Select a conversation with --chat.")
+    page, following = _page(ordered, limit, offset)
+    if recent:
+        page.reverse()
+    return {"items": [m.public() for m in page], "next_offset": following}
+
+
+def context(history, *, chat, message_id, before=5, after=5):
+    if not (0 <= before <= 100 and 0 <= after <= 100):
+        raise HistoryError("invalid_range", "Use 0 to 100 messages on either side of the anchor.")
+    conversation = resolve_chat(history, chat)
+    anchor = history.anchor(conversation, message_id)
+    if anchor is None:
+        raise HistoryError("message_not_found", "The message ID does not identify an event in this chat.")
+    earlier = list(islice(history.stream(conversation, reverse=True, boundary=anchor.position), before))
+    later = islice(history.stream(conversation, boundary=anchor.position), after)
+    return {"anchor_id": anchor.id, "items": [m.public() for m in [*reversed(earlier), anchor, *later]]}
