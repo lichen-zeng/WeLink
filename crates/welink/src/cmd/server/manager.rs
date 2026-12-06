@@ -1,4 +1,5 @@
 use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -28,8 +29,6 @@ fn resolve_app_paths(
         None => Ok(AppPaths::new()?),
     }
 }
-
-use std::path::PathBuf;
 
 pub async fn cmd_server_run(args: ServerRunArgs) -> Result<(), Box<dyn std::error::Error>> {
     let args_runtime_root = args.runtime_root.clone();
@@ -68,14 +67,50 @@ pub async fn cmd_server_run(args: ServerRunArgs) -> Result<(), Box<dyn std::erro
 
     save_launch_config(&ap, &config)?;
     remove_runtime_state(&ap)?;
-    let worker_id = generate_worker_id();
-    let mut child = spawn_worker(&ap, &config, &worker_id, args_runtime_root.as_ref())?;
-    let state = starting_state(&ap, &config, child.id(), worker_id);
-    save_runtime_state(&ap, &state)?;
-
-    wait_for_worker_ready(&ap, &config, &mut child)?;
+    launch_worker(
+        &ap,
+        &config,
+        args_runtime_root.as_ref(),
+        &std::env::current_exe()?,
+    )?;
     let report = build_status_report(&ap)?;
     print_run_summary("server started", &report);
+    Ok(())
+}
+
+/// Apply an executable update to an active default worker using its saved configuration.
+pub(crate) fn refresh_after_update(
+    ap: &AppPaths,
+    installed: &Path,
+    previous: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !ap.server_state_file().try_exists()? {
+        return Ok(());
+    }
+    let _lock = acquire_management_lock(ap)?;
+    let Some(state) = load_runtime_state(ap)? else {
+        return Ok(());
+    };
+    if !pid_is_running(state.pid) || !pid_matches_managed_worker(state.pid, &state.worker_id) {
+        return Ok(());
+    }
+    let config =
+        load_launch_config(ap)?.ok_or("the running worker has no saved launch configuration")?;
+    validate_launch_config(&config)?;
+    terminate_pid(state.pid)?;
+    if !wait_for_pid_exit(state.pid, STOP_TIMEOUT) {
+        return Err("the managed worker did not stop in time".into());
+    }
+    if let Err(error) = launch_worker(ap, &config, None, installed) {
+        launch_worker(ap, &config, None, previous).map_err(|recovery| {
+            format!("the updated worker failed ({error}) and the previous worker could not restart ({recovery})")
+        })?;
+        return Err(format!(
+            "the updated worker failed ({error}). The previous worker is running again"
+        )
+        .into());
+    }
+    println!("Restarted the managed WeLink server.");
     Ok(())
 }
 
@@ -257,11 +292,31 @@ fn validate_launch_config(config: &ServerLaunchConfig) -> Result<(), Box<dyn std
     Ok(())
 }
 
+fn launch_worker(
+    ap: &AppPaths,
+    config: &ServerLaunchConfig,
+    runtime_root: Option<&PathBuf>,
+    executable: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let worker_id = generate_worker_id();
+    let mut child = spawn_worker(ap, config, &worker_id, runtime_root, executable)?;
+    let state = starting_state(ap, config, child.id(), worker_id);
+    let ready =
+        save_runtime_state(ap, &state).and_then(|()| wait_for_worker_ready(ap, config, &mut child));
+    if ready.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        remove_runtime_state(ap)?;
+    }
+    ready
+}
+
 fn spawn_worker(
     ap: &AppPaths,
     config: &ServerLaunchConfig,
     worker_id: &str,
     runtime_root: Option<&PathBuf>,
+    executable: &Path,
 ) -> Result<Child, Box<dyn std::error::Error>> {
     let stdout = OpenOptions::new()
         .create(true)
@@ -272,7 +327,7 @@ fn spawn_worker(
         .append(true)
         .open(ap.server_stderr_log())?;
 
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(executable);
     command
         .arg("server")
         .arg("_worker")

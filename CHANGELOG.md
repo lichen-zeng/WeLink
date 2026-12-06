@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
+- Scope `welink search` to an exact conversation with `--talker` and to an inclusive time range with `--since` and `--until`. Both local and HTTP searches apply the filters before counting and paging. Pass a hit’s `talker` and `sort_seq` to `welink query --around-sort-seq` to read its context.
+- Make message pagination deterministic for equal sequence numbers and return deep pages from search even when the native full-text index is unavailable. Unknown `query --type` values now produce a usage error.
+- Honor `--server-only` for context queries and report unsupported filters when talking to an older server. Update the agent Skill with field names, pagination behavior and examples of composing commands.
+- Add `welink update` and `welink update --check` for Apple Silicon Macs. Updates verify the release archive’s SHA-256 and executable version. A default installation also updates the bundled, unmodified Skill and restarts its active managed server.
+
 ## [0.1.0] - 2026-12-06
 
 Read persisted WeChat conversations, search messages, retrieve their context and export locally available media with `welink`.

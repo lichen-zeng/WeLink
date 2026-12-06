@@ -2759,7 +2759,7 @@ dependencies = [
 
 [[package]]
 name = "welink"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "chrono",
@@ -2770,8 +2770,10 @@ dependencies = [
  "lru",
  "rayon",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "silk-rs",
  "tempfile",
  "tokio",
@@ -3168,7 +3170,7 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 
 [[package]]
 name = "wx-context"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "cbc",
@@ -3192,7 +3194,7 @@ dependencies = [
 
 [[package]]
 name = "wx-db"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "insta",
@@ -3209,7 +3211,7 @@ dependencies = [
 
 [[package]]
 name = "wx-decrypt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "cbc",
@@ -3222,7 +3224,7 @@ dependencies = [
 
 [[package]]
 name = "wx-keychain"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "cbc",
@@ -3244,7 +3246,7 @@ dependencies = [
 
 [[package]]
 name = "wx-media"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "base64",
@@ -3262,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "wx-monitor"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "cbc",
@@ -3283,7 +3285,7 @@ dependencies = [
 
 [[package]]
 name = "wx-paths"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "libc",

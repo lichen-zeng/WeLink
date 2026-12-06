@@ -365,6 +365,12 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Update this installation from the latest stable WeLink release
+    Update {
+        /// Only report the installed and available versions
+        #[arg(long)]
+        check: bool,
+    },
     /// Check prerequisites for key extraction
     Doctor {
         /// Output fix commands for failing checks
@@ -776,6 +782,7 @@ async fn main() {
         } => cmd::decode_image::cmd_decode_image(input, output, account, data_dir),
         Commands::Status => cmd::status::cmd_status(),
         Commands::Paths { json } => cmd::paths::cmd_paths(json),
+        Commands::Update { check } => cmd::update::cmd_update(check),
         Commands::Doctor { fix } => cmd::doctor::cmd_doctor(fix),
         Commands::DbDev { path, action } => cmd::db_dev::cmd_db_dev(&path, action),
     };

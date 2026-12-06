@@ -34,12 +34,13 @@ jobs:
       - name: Build release (arm64)
         run: cargo build --locked -p welink --release --target aarch64-apple-darwin
 
-      - name: Package binary
+      - name: Package binary and agent Skill
         run: |
-          cd target/aarch64-apple-darwin/release
-          chmod +x welink
-          tar czf welink-${{ github.ref_name }}-macos-arm64.tar.gz welink
-          mv welink-${{ github.ref_name }}-macos-arm64.tar.gz ${{ github.workspace }}/
+          binary_dir="$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release"
+          version=$("$binary_dir/welink" --version | awk '{print $2}')
+          test "v$version" = "$GITHUB_REF_NAME"
+          COPYFILE_DISABLE=1 tar czf "welink-$GITHUB_REF_NAME-macos-arm64.tar.gz" \
+            -C "$binary_dir" welink -C "$GITHUB_WORKSPACE" SKILL.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3

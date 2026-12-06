@@ -4,6 +4,13 @@
 
 ## [未发布]
 
+## [0.1.1] - 2026-12-06
+
+- `welink search` 支持用 `--talker` 指定会话，用 `--since` 和 `--until` 指定包含边界的时间范围。本地和 HTTP 查询均在筛选后计算总数和分页。将命中的 `talker` 与 `sort_seq` 传给 `welink query --around-sort-seq` 即可回读前后文。
+- 修复多条消息序号相同时的分页顺序，以及缺少原生全文索引时无法读取搜索深页的问题。`query --type` 遇到未知类型会报告用法错误。
+- 上下文查询现在遵循 `--server-only`。旧服务无法处理新筛选条件时，CLI 会明确提示。Agent Skill 补充了可复用的字段名、分页行为和命令组合示例。
+- Apple Silicon Mac 新增 `welink update` 和 `welink update --check`。更新时校验发布包的 SHA-256 和二进制版本，默认安装还会同步原版 Skill，并重启正在运行的默认托管服务。
+
 ## [0.1.0] - 2026-12-06
 
 微令首次发布。使用 `welink` 读取本机微信聊天记录、搜索消息、查看上下文和导出已下载的媒体。

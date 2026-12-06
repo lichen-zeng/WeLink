@@ -57,11 +57,9 @@
 前往 [Releases](https://github.com/lichen-zeng/welink/releases/latest) 下载预编译二进制（macOS arm64），或使用命令行：
 
 ```bash
-# 下载最新 release
-curl -fSL "$(curl -fsSL https://api.github.com/repos/lichen-zeng/welink/releases/latest \
-  | grep -o '"browser_download_url": "[^"]*macos-arm64[^"]*"' \
-  | cut -d'"' -f4)" -o welink.tar.gz
-tar xzf welink.tar.gz
+# 使用已登录且有仓库读取权限的 GitHub CLI 下载最新正式版
+gh release download --repo lichen-zeng/welink --pattern 'welink-v*-macos-arm64.tar.gz' --output welink.tar.gz
+tar xzf welink.tar.gz welink
 
 # 安装到 PATH
 mkdir -p ~/.local/bin
@@ -69,6 +67,18 @@ mv welink ~/.local/bin/
 chmod +x ~/.local/bin/welink
 welink --version
 ```
+
+### 更新已安装的微令
+
+从 v0.1.1 起，在 Apple Silicon Mac 上运行一行命令即可更新到最新正式版。
+
+```bash
+welink update
+```
+
+`welink update --check` 只检查版本。访问私有仓库时，使用已登录的 GitHub CLI，或设置具有仓库内容读取权限的 `GH_TOKEN`。更新程序会核对发布包的 SHA-256 和二进制版本，再替换当前可执行文件。
+
+使用默认安装位置 `~/.local/bin/welink` 时，更新还会同步 `~/.agents/skills/welink/SKILL.md` 中随上一版本安装的原版 Skill，并用原配置重启正在运行的默认托管服务。本地编辑过的 Skill 和符号链接会保留。
 
 ### 从源码构建
 
