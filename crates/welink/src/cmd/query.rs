@@ -48,7 +48,7 @@ pub fn cmd_query(
     key: Option<String>,
     since: Option<i64>,
     until: Option<i64>,
-    msg_type: Option<String>,
+    msg_type: Option<u32>,
     limit: usize,
     offset: usize,
     order: SortOrderArg,
@@ -73,18 +73,24 @@ pub fn cmd_query(
     };
 
     let options = ThinClientOptions::resolve_from_process_env(server);
-    let preserve_local_warning = context.is_some() && !has_around;
+    if has_anchor && offset != 0 {
+        return Err("--offset is not supported with anchor queries (--around-sort-seq, --around-server-id, --after-sort-seq)".into());
+    }
+    if context.is_some() && !has_around {
+        eprintln!("warning: --context is only meaningful with --around-sort-seq or --around-server-id, ignoring");
+    }
+    let context = context.filter(|_| has_around);
 
-    if options.is_enabled() && !preserve_local_warning {
+    if options.is_enabled() {
         let client = ThinClient::new(options.clone());
         match client.probe_health() {
-            Ok(()) => {
+            Ok(_) => {
                 let envelope = fetch_remote_query(
                     &client,
                     contact,
                     since,
                     until,
-                    msg_type.clone(),
+                    msg_type,
                     effective_limit,
                     offset,
                     order.clone(),
@@ -140,7 +146,7 @@ fn load_local_query(
     key: Option<String>,
     since: Option<i64>,
     until: Option<i64>,
-    msg_type: Option<String>,
+    msg_type: Option<u32>,
     limit: usize,
     offset: usize,
     order: SortOrderArg,
@@ -208,16 +214,7 @@ fn load_local_query(
     let has_anchor =
         around_sort_seq.is_some() || around_server_id.is_some() || after_sort_seq.is_some();
 
-    // Validate: offset must be 0 in anchor mode
-    if has_anchor && offset != 0 {
-        return Err("--offset is not supported with anchor queries (--around-sort-seq, --around-server-id, --after-sort-seq)".into());
-    }
-
-    // Warn if --context is used without --around-*
     let has_around = around_sort_seq.is_some() || around_server_id.is_some();
-    if context.is_some() && !has_around {
-        eprintln!("warning: --context is only meaningful with --around-sort-seq or --around-server-id, ignoring");
-    }
 
     let result = if has_anchor {
         let mut query = wx_db::MessageQuery::for_talker(&talker);
@@ -236,10 +233,8 @@ fn load_local_query(
             }
         }
 
-        if let Some(ref mt_str) = msg_type {
-            if let Some(mt) = wx_db::parse_msg_type(mt_str) {
-                query = query.msg_type(mt);
-            }
+        if let Some(mt) = msg_type {
+            query = query.msg_type(mt);
         }
 
         db.query_messages_anchor(&query)?
@@ -262,10 +257,8 @@ fn load_local_query(
             query = query.until(u);
         }
 
-        if let Some(ref mt_str) = msg_type {
-            if let Some(mt) = wx_db::parse_msg_type(mt_str) {
-                query = query.msg_type(mt);
-            }
+        if let Some(mt) = msg_type {
+            query = query.msg_type(mt);
         }
 
         db.query_messages(&query)?
@@ -298,12 +291,11 @@ fn load_local_query(
     // When limit pushdown was used (non-anchor, non-all), total_rows only reflects the
     // scanned window. Use a lightweight COUNT(*) query to get the actual DB-level total.
     if !has_anchor && !all {
-        let mt_filter = msg_type.as_ref().and_then(|s| wx_db::parse_msg_type(s));
         let db_total = db.count_messages(
             &talker,
             since.unwrap_or(0),
             until.unwrap_or(i64::MAX),
-            mt_filter,
+            msg_type,
         );
         envelope.paging.total = db_total;
         envelope.paging.has_more = offset + envelope.paging.returned < db_total;
@@ -323,7 +315,7 @@ fn fetch_remote_query(
     contact: &str,
     since: Option<i64>,
     until: Option<i64>,
-    msg_type: Option<String>,
+    msg_type: Option<u32>,
     limit: usize,
     offset: usize,
     order: SortOrderArg,
@@ -352,7 +344,7 @@ fn fetch_remote_query(
         query.push(("until".to_string(), until.to_string()));
     }
     if let Some(msg_type) = msg_type {
-        query.push(("type".to_string(), msg_type));
+        query.push(("type".to_string(), msg_type.to_string()));
     }
     if let Some(seq) = around_sort_seq {
         query.push(("around_sort_seq".to_string(), seq.to_string()));

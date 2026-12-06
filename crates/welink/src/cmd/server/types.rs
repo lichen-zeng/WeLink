@@ -213,6 +213,8 @@ pub struct ServerRuntimeState {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServerHealthPayload {
     pub ready: bool,
+    #[serde(default)]
+    pub scoped_search: bool,
     pub worker_id: String,
     pub cli_version: String,
     pub current_account: RuntimeAccountState,

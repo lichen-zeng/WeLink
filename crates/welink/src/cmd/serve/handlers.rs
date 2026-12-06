@@ -13,13 +13,13 @@ use serde_json::json;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
+use crate::cmd::search::{native_fts_envelope, scan_envelope};
 use crate::cmd::server::types::{RuntimeAccountState, ServerHealthPayload};
 use crate::output::{JsonEnvelope, PagingMeta, StatsMeta};
-use crate::schema::{
-    enrich_message, enrich_message_as_hit, enrich_native_fts_hit, enrich_session,
-    project_message_items,
-};
+use crate::schema::{enrich_message, enrich_session, project_message_items};
 use crate::visibility_projection::{project_contacts_envelope, project_sessions_envelope_enriched};
+use wx_db::native_fts::search_scoped_message_fts;
+use wx_db::SearchScope;
 
 use super::error::ServeError;
 use super::event::SseEvent;
@@ -46,6 +46,7 @@ pub async fn handler_health(
 ) -> Result<impl IntoResponse, ServeError> {
     Ok(Json(ServerHealthPayload {
         ready: state.ready.load(Ordering::Acquire),
+        scoped_search: true,
         worker_id: state.worker_id.clone(),
         cli_version: state.cli_version.clone(),
         current_account: RuntimeAccountState {
@@ -64,6 +65,7 @@ mod tests {
     fn health_payload_can_include_current_account_metadata() {
         let payload = serde_json::to_value(ServerHealthPayload {
             ready: true,
+            scoped_search: true,
             worker_id: "worker-123".to_string(),
             cli_version: "1.2.3 (abc1234 2026-03-25)".to_string(),
             current_account: RuntimeAccountState {
@@ -369,7 +371,12 @@ pub async fn handler_messages(
     let contact = contact.clone();
     let since = params.since;
     let until = params.until;
-    let msg_type = params.msg_type.clone();
+    let msg_type = params
+        .msg_type
+        .as_deref()
+        .map(crate::util::parse_message_type)
+        .transpose()
+        .map_err(ServeError::InvalidParam)?;
     let around_sort_seq = params.around_sort_seq;
     let around_server_id = params.around_server_id;
     let after_sort_seq = params.after_sort_seq;
@@ -400,10 +407,8 @@ pub async fn handler_messages(
                 }
             }
 
-            if let Some(ref t) = msg_type {
-                if let Some(type_val) = wx_db::parse_msg_type(t) {
-                    query = query.msg_type(type_val);
-                }
+            if let Some(mt) = msg_type {
+                query = query.msg_type(mt);
             }
 
             guard
@@ -420,10 +425,8 @@ pub async fn handler_messages(
             if let Some(u) = until {
                 query = query.until(u);
             }
-            if let Some(ref t) = msg_type {
-                if let Some(type_val) = wx_db::parse_msg_type(t) {
-                    query = query.msg_type(type_val);
-                }
+            if let Some(mt) = msg_type {
+                query = query.msg_type(mt);
             }
 
             guard
@@ -438,12 +441,11 @@ pub async fn handler_messages(
         // When limit pushdown was used (non-anchor), total_rows only reflects the
         // scanned window. Use a lightweight COUNT(*) query for accurate DB-level total.
         if !has_anchor {
-            let mt_filter = msg_type.as_ref().and_then(|s| wx_db::parse_msg_type(s));
             let db_total = guard.count_messages(
                 &talker,
                 since.unwrap_or(0),
                 until.unwrap_or(i64::MAX),
-                mt_filter,
+                msg_type,
             );
             envelope.paging.total = db_total;
             envelope.paging.has_more = offset + envelope.paging.returned < db_total;
@@ -682,6 +684,9 @@ pub async fn handler_timeline(
 #[derive(Deserialize)]
 pub struct SearchParams {
     q: Option<String>,
+    talker: Option<String>,
+    since: Option<i64>,
+    until: Option<i64>,
     #[serde(default = "default_limit")]
     limit: usize,
     #[serde(default)]
@@ -696,254 +701,104 @@ pub async fn handler_search(
     let q = params
         .q
         .ok_or_else(|| ServeError::InvalidParam("missing required parameter: q".into()))?;
-    let resolver = Arc::clone(&state.resolver);
-    let self_wxid = state.self_wxid.clone();
+    let scope = SearchScope {
+        talker: params.talker,
+        since: params.since,
+        until: params.until,
+    };
+    scope
+        .validate()
+        .map_err(|e| ServeError::InvalidParam(e.into()))?;
     let limit = wx_db::effective_limit(params.limit);
     let offset = params.offset;
 
-    // Phase 1: Try native FTS using the independent connection (NO main DB lock).
-    let fts_conn = state.fts_conn.clone();
-    let q_clone = q.clone();
-    let resolver_clone = Arc::clone(&resolver);
-    let self_wxid_clone = self_wxid.clone();
-    let state_arc = Arc::clone(&state);
-
-    let native_result: Option<Result<JsonEnvelope<_>, ServeError>> = if let Some(fts_mutex) =
-        fts_conn
-    {
+    // The independent FTS connection does not need the main database lock.
+    if let Some(fts_mutex) = state.fts_conn.clone() {
+        let (state, keyword, scope) = (Arc::clone(&state), q.clone(), scope.clone());
         let result = tokio::task::spawn_blocking(move || {
-            let fts_guard = fts_mutex
-                .lock()
-                .map_err(|e: std::sync::PoisonError<_>| ServeError::Internal(e.to_string()))?;
-            // Lazy-init name2id cache with proper error propagation.
+            let conn = fts_mutex.lock().map_err(|e| e.to_string())?;
             let name2id = {
-                let mut cache_guard = state_arc
-                    .name2id_cache
-                    .lock()
-                    .map_err(|e: std::sync::PoisonError<_>| ServeError::Internal(e.to_string()))?;
-                match cache_guard.as_ref() {
-                    Some(map) => map.clone(),
-                    None => {
-                        let loaded = wx_db::native_fts::load_name2id(&fts_guard)
-                            .map_err(|e| ServeError::Db(e.to_string()))?;
-                        *cache_guard = Some(loaded.clone());
-                        loaded
-                    }
+                let mut cache = state.name2id_cache.lock().map_err(|e| e.to_string())?;
+                if cache.is_none() {
+                    *cache =
+                        Some(wx_db::native_fts::load_name2id(&conn).map_err(|e| e.to_string())?);
                 }
+                cache.clone()
             };
-            match wx_db::native_fts::search_message_fts_with_cache(
-                &fts_guard,
-                &q_clone,
+            let hits =
+                search_scoped_message_fts(&conn, &keyword, &scope, limit, offset, name2id.as_ref())
+                    .map_err(|e| e.to_string())?;
+            Ok::<_, String>(native_fts_envelope(
+                hits,
+                &state.resolver,
+                &state.self_wxid,
                 limit,
                 offset,
-                Some(&name2id),
-            ) {
-                Ok(result) => {
-                    let total = result.total_hits;
-                    let items: Vec<_> = result
-                        .hits
-                        .into_iter()
-                        .map(|hit| enrich_native_fts_hit(hit, &self_wxid_clone, &resolver_clone))
-                        .collect();
-                    let returned = items.len();
-                    let has_more = offset + returned < total;
-                    Ok(JsonEnvelope {
-                        items,
-                        paging: crate::output::PagingMeta {
-                            limit,
-                            offset,
-                            returned,
-                            has_more,
-                            total,
-                        },
-                        stats: crate::output::StatsMeta {
-                            scanned: 0,
-                            skipped: 0,
-                            elapsed_ms: Some(search_start.elapsed().as_millis() as u64),
-                            shard_warnings: Vec::new(),
-                        },
-                    })
-                }
-                Err(e) => {
-                    eprintln!("warn: native FTS search failed, falling back to scan: {e}");
-                    Err(ServeError::Internal("fts_failed".into()))
-                }
-            }
+                &search_start,
+            ))
         })
         .await
         .map_err(|e| ServeError::Internal(e.to_string()))?;
-
         match result {
-            Ok(envelope) => Some(Ok(envelope)),
-            Err(_) => None, // Fall through to scan
+            Ok(envelope) => return Ok(Json(envelope)),
+            Err(e) => eprintln!("warn: independent FTS search unavailable: {e}"),
         }
-    } else {
-        None
-    };
-
-    if let Some(Ok(envelope)) = native_result {
-        return Ok(Json(envelope));
     }
 
-    // Phase 2: Scan fallback — requires main DB lock.
-    let db = Arc::clone(&state.db);
     let result = tokio::task::spawn_blocking(move || {
-        let mut guard = db.lock().map_err(|e| ServeError::Internal(e.to_string()))?;
-
-        // Try native FTS first using pooled connection.
-        // On failure: reopen FTS connection and retry once before falling back to scan.
-        let native_result: Option<wx_db::NativeFtsResult> = {
-            let first_attempt = guard
-                .pool()
-                .and_then(|pool| pool.fts_conn())
-                .map(|fts_conn| wx_db::native_fts::search_message_fts(fts_conn, &q, limit, offset));
-
-            match first_attempt {
-                Some(Ok(r)) => Some(r),
-                Some(Err(e)) => {
-                    // FTS query failed — attempt reopen + retry
-                    eprintln!("warn: native FTS search failed, attempting reopen: {e}");
-                    match guard.reopen_fts() {
-                        Ok(()) => {
-                            // Reopen succeeded — retry query with fresh connection
-                            guard
-                                .pool()
-                                .and_then(|pool| pool.fts_conn())
-                                .and_then(|fts_conn| {
-                                    match wx_db::native_fts::search_message_fts(
-                                        fts_conn, &q, limit, offset,
-                                    ) {
-                                        Ok(r) => Some(r),
-                                        Err(e2) => {
-                                            eprintln!(
-                                                "warn: native FTS search failed after reopen, \
-                                                 falling back to scan: {e2}"
-                                            );
-                                            None
-                                        }
-                                    }
-                                })
-                        }
-                        Err(reopen_err) => {
-                            eprintln!(
-                                "warn: FTS reopen failed, falling back to scan: {reopen_err}"
-                            );
-                            None
-                        }
+        let mut db = state
+            .db
+            .lock()
+            .map_err(|e| ServeError::Internal(e.to_string()))?;
+        let search_pool = |db: &wx_db::WechatDb| {
+            db.pool()?
+                .fts_conn()
+                .map(|conn| search_scoped_message_fts(conn, &q, &scope, limit, offset, None))
+        };
+        // A pooled FTS connection can go stale after a refresh. Reopen and retry once.
+        let native_result = match search_pool(&db) {
+            Some(Err(e)) => {
+                eprintln!("warn: native FTS search failed, attempting reopen: {e}");
+                match db.reopen_fts() {
+                    Ok(()) => search_pool(&db),
+                    Err(e) => {
+                        eprintln!("warn: FTS reopen failed, falling back to scan: {e}");
+                        None
                     }
                 }
-                // No pool or no fts_conn — skip directly to scan fallback
-                None => None,
             }
+            other => other,
         };
-
-        let (hits, total_hits, scan_scanned, scan_skipped, shard_warnings): (
-            Vec<_>,
-            usize,
-            usize,
-            usize,
-            Vec<wx_db::ShardWarning>,
-        ) = match native_result {
-            Some(result) => {
-                let total = result.total_hits;
-                let items = result
-                    .hits
-                    .into_iter()
-                    .map(|hit| enrich_native_fts_hit(hit, &self_wxid, &resolver))
-                    .collect();
-                (items, total, 0, 0, Vec::new())
+        match native_result {
+            Some(Ok(hits)) => {
+                return Ok(native_fts_envelope(
+                    hits,
+                    &state.resolver,
+                    &state.self_wxid,
+                    limit,
+                    offset,
+                    &search_start,
+                ))
             }
-            None => {
-                // Scan fallback: iterate all sessions and search by keyword.
-                let mut all_sessions = Vec::new();
-                let page_size = wx_db::MAX_QUERY_LIMIT;
-                let mut sess_offset = 0;
-                loop {
-                    let page = guard
-                        .query_sessions(
-                            &wx_db::SessionQuery::new()
-                                .limit(page_size)
-                                .offset(sess_offset),
-                        )
-                        .map_err(|e| ServeError::Db(e.to_string()))?;
-                    if page.items.is_empty() {
-                        break;
-                    }
-                    let done = sess_offset + page.items.len() >= page.stats.total_rows;
-                    sess_offset += page.items.len();
-                    all_sessions.extend(page.items);
-                    if done {
-                        break;
-                    }
-                }
-
-                let mut all_hits: Vec<(wx_db::Message, String)> = Vec::new();
-                let mut total_scanned: usize = 0;
-                let mut total_skipped: usize = 0;
-                let mut all_shard_warnings: Vec<wx_db::ShardWarning> = Vec::new();
-                for session in &all_sessions {
-                    let result = guard
-                        .query_messages(
-                            &wx_db::MessageQuery::for_talker(&session.username)
-                                .keyword(&q)
-                                .limit(wx_db::MAX_QUERY_LIMIT),
-                        )
-                        .map_err(|e| ServeError::Db(e.to_string()))?;
-                    total_scanned += result.stats.total_rows;
-                    total_skipped += result.stats.skipped;
-                    all_shard_warnings.extend(result.shard_warnings);
-                    for msg in result.items {
-                        all_hits.push((msg, session.username.clone()));
-                    }
-                }
-
-                // Sort by (sort_seq DESC, create_time DESC, server_id DESC)
-                all_hits.sort_by(|a, b| {
-                    b.0.sort_seq
-                        .cmp(&a.0.sort_seq)
-                        .then_with(|| b.0.create_time.cmp(&a.0.create_time))
-                        .then_with(|| b.0.server_id.cmp(&a.0.server_id))
-                });
-
-                let total = all_hits.len();
-                let page: Vec<_> = all_hits.into_iter().skip(offset).take(limit).collect();
-                let enriched: Vec<_> = page
-                    .into_iter()
-                    .map(|(m, talker)| enrich_message_as_hit(m, talker, &self_wxid, &resolver))
-                    .collect();
-                (
-                    enriched,
-                    total,
-                    total_scanned,
-                    total_skipped,
-                    all_shard_warnings,
-                )
+            Some(Err(e)) => {
+                eprintln!("warn: native FTS search failed after reopen, falling back to scan: {e}")
             }
-        };
-
-        let returned = hits.len();
-        let has_more = offset + returned < total_hits;
-        let envelope = JsonEnvelope {
-            items: hits,
-            paging: crate::output::PagingMeta {
-                limit,
-                offset,
-                returned,
-                has_more,
-                total: total_hits,
-            },
-            stats: crate::output::StatsMeta {
-                scanned: scan_scanned,
-                skipped: scan_skipped,
-                elapsed_ms: Some(search_start.elapsed().as_millis() as u64),
-                shard_warnings,
-            },
-        };
-        Ok::<_, ServeError>(envelope)
+            None => {}
+        }
+        scan_envelope(
+            &q,
+            &scope,
+            &db,
+            &state.resolver,
+            &state.self_wxid,
+            limit,
+            offset,
+            &search_start,
+        )
+        .map_err(|e| ServeError::Db(e.to_string()))
     })
     .await
     .map_err(|e| ServeError::Internal(e.to_string()))??;
-
     Ok(Json(result))
 }
 

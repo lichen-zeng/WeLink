@@ -30,7 +30,7 @@ pub fn cmd_contacts(
 
     let envelope = try_remote_or_local(
         &options,
-        |client| {
+        |client, _| {
             let mut query = vec![
                 ("limit".to_string(), effective_limit.to_string()),
                 ("offset".to_string(), offset.to_string()),

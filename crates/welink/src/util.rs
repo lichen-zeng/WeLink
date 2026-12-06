@@ -144,14 +144,17 @@ pub fn effective_limit_all(all: bool, limit: usize) -> usize {
 /// expensive local SQLCipher query after waiting for the remote timeout.
 pub fn try_remote_or_local<T>(
     options: &ThinClientOptions,
-    remote_fn: impl FnOnce(&ThinClient) -> Result<T, ThinClientError>,
+    remote_fn: impl FnOnce(
+        &ThinClient,
+        &crate::cmd::thin_client::HealthPayload,
+    ) -> Result<T, ThinClientError>,
     local_fn: impl FnOnce() -> Result<T, Box<dyn std::error::Error>>,
     label: &str,
 ) -> Result<T, Box<dyn std::error::Error>> {
     if options.is_enabled() {
         let client = ThinClient::new(options.clone());
         match client.probe_health() {
-            Ok(()) => return remote_fn(&client).map_err(Into::into),
+            Ok(health) => return remote_fn(&client, &health).map_err(Into::into),
             Err(err) if err.should_fallback(options.mode) => {
                 eprintln!(
                     "note: remote server unavailable, falling back to local {label} ({})",
@@ -162,6 +165,12 @@ pub fn try_remote_or_local<T>(
         }
     }
     local_fn()
+}
+
+pub(crate) fn parse_message_type(value: &str) -> Result<u32, String> {
+    wx_db::parse_msg_type(value).ok_or_else(|| format!(
+        "unknown message type '{value}'. Use text, image, voice, video, emoji, location, app, system, revoke, or a numeric primary type. Files, links and quotes are app (49)."
+    ))
 }
 
 pub fn format_month(create_time: i64) -> String {

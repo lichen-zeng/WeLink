@@ -106,7 +106,7 @@ pub struct ThinClientError {
 }
 
 impl ThinClientError {
-    fn new(kind: ThinClientErrorKind, message: impl Into<String>) -> Self {
+    pub(super) fn new(kind: ThinClientErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -142,9 +142,11 @@ impl fmt::Display for ThinClientError {
 
 impl std::error::Error for ThinClientError {}
 
-#[derive(serde::Deserialize)]
-struct HealthPayload {
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct HealthPayload {
     ready: bool,
+    #[serde(default)]
+    pub scoped_search: bool,
 }
 
 pub struct ThinClient {
@@ -161,7 +163,7 @@ impl ThinClient {
         Self { options, agent }
     }
 
-    pub fn probe_health(&self) -> Result<(), ThinClientError> {
+    pub fn probe_health(&self) -> Result<HealthPayload, ThinClientError> {
         let query: Vec<(String, String)> = Vec::new();
         let health: HealthPayload = self.get_json("/api/v1/health", &query)?;
         if !health.ready {
@@ -170,7 +172,7 @@ impl ThinClient {
                 "server health check reported ready=false",
             ));
         }
-        Ok(())
+        Ok(health)
     }
 
     pub fn get_json<T: DeserializeOwned>(

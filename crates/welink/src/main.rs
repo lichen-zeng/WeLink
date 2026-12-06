@@ -217,9 +217,9 @@ enum Commands {
         /// End time (Unix seconds)
         #[arg(long, conflicts_with_all = ["around_sort_seq", "around_server_id", "after_sort_seq"])]
         until: Option<i64>,
-        /// Message type filter (text/image/voice/video/emoji/app/system/revoke or numeric, e.g. 49)
-        #[arg(long = "type")]
-        msg_type: Option<String>,
+        /// Primary message type (text/image/voice/video/emoji/location/app/system/revoke or numeric, e.g. 49)
+        #[arg(long = "type", value_parser = util::parse_message_type)]
+        msg_type: Option<u32>,
         /// Maximum number of results (overridden by --all)
         #[arg(long, default_value = "50")]
         limit: usize,
@@ -235,7 +235,7 @@ enum Commands {
         /// Output format
         #[arg(long, default_value = "text", value_enum)]
         format: OutputFormat,
-        /// Show N messages before and after this sort_seq
+        /// Read context for a search hit using its talker and sort_seq
         #[arg(long, conflicts_with_all = ["since", "until", "all", "around_server_id", "after_sort_seq"])]
         around_sort_seq: Option<i64>,
         /// Show N messages before and after the message with this server_id
@@ -304,10 +304,19 @@ enum Commands {
         #[arg(long)]
         show_hidden: bool,
     },
-    /// Full-text search across all conversations
+    /// Full-text search. Use a JSON hit's talker and sort_seq with query --around-sort-seq
     Search {
         /// Search keyword
         keyword: String,
+        /// Restrict to this exact conversation ID (contacts.user_name, sessions.username, or a hit's talker)
+        #[arg(long, value_name = "ID")]
+        talker: Option<String>,
+        /// Inclusive start time (Unix seconds)
+        #[arg(long)]
+        since: Option<i64>,
+        /// Inclusive end time (Unix seconds)
+        #[arg(long)]
+        until: Option<i64>,
         /// WeChat data directory (auto-detect if omitted)
         #[arg(short, long)]
         data_dir: Option<PathBuf>,
@@ -732,6 +741,9 @@ async fn main() {
         ),
         Commands::Search {
             keyword,
+            talker,
+            since,
+            until,
             data_dir,
             account,
             key,
@@ -742,6 +754,11 @@ async fn main() {
             server,
         } => cmd::search::cmd_search(
             &keyword,
+            wx_db::SearchScope {
+                talker,
+                since,
+                until,
+            },
             data_dir,
             account,
             key,

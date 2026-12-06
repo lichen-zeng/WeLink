@@ -309,6 +309,77 @@ fn limit_pushdown_cross_shard_merge_correctness() {
 }
 
 #[test]
+fn paged_ties_follow_the_same_order_as_the_full_chat() {
+    let dir = create_limit_pushdown_fixture();
+    for (shard, rows) in [
+        (0, vec![(3, 10), (1, 10), (2, 10)]),
+        (1, vec![(4, 10), (5, 9)]),
+    ] {
+        let conn =
+            Connection::open(dir.path().join(format!("message/message_{shard}.db"))).unwrap();
+        conn.execute(&format!("DELETE FROM [{ALICE_TABLE}]"), [])
+            .unwrap();
+        for (id, time) in rows {
+            insert_text_msg(
+                &conn,
+                ALICE_TABLE,
+                100,
+                id,
+                1_710_000_000 + time,
+                "same sort_seq",
+            );
+        }
+    }
+    let db = WechatDb::open(dir.path()).unwrap();
+    for (order, expected) in [
+        (SortOrder::Asc, vec![5, 1, 2, 3, 4]),
+        (SortOrder::Desc, vec![4, 3, 2, 1, 5]),
+    ] {
+        for type_filter in [None, Some(MSG_TYPE_TEXT)] {
+            let mut q = MessageQuery::for_talker("wxid_alice").order(order).limit(1);
+            q.msg_type_filter = type_filter;
+            let ids: Vec<_> = (0..expected.len())
+                .map(|offset| {
+                    let page = db.query_messages(&q.clone().offset(offset)).unwrap();
+                    page.items[0].server_id
+                })
+                .collect();
+            assert_eq!(ids, expected);
+        }
+    }
+}
+
+#[test]
+fn scan_search_counts_and_returns_matches_beyond_one_chat_page() {
+    let dir = create_limit_pushdown_fixture();
+    let sessions = Connection::open(dir.path().join("session/session.db")).unwrap();
+    sessions
+        .execute(
+            "INSERT INTO SessionTable VALUES ('wxid_alice', 1710000000, '')",
+            [],
+        )
+        .unwrap();
+    let shard = Connection::open(dir.path().join("message/message_1.db")).unwrap();
+    let total = wx_db::MAX_QUERY_LIMIT + 5;
+    shard.execute(&format!(
+        "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n < ?1)
+         INSERT INTO [{ALICE_TABLE}] SELECT n, n, 1, 1, 1710000000+n, 'deep-page', NULL, 0 FROM numbers"
+    ), [total as i64]).unwrap();
+    let db = WechatDb::open(dir.path()).unwrap();
+    let page = db
+        .scan_message_search(
+            "deep-page",
+            &wx_db::SearchScope::default(),
+            10,
+            wx_db::MAX_QUERY_LIMIT,
+        )
+        .unwrap();
+    assert_eq!(page.stats.filtered_count, Some(total));
+    let ids: Vec<_> = page.items.iter().map(|msg| msg.server_id).collect();
+    assert_eq!(ids, [5, 4, 3, 2, 1]);
+}
+
+#[test]
 fn limit_pushdown_damaged_row_skipped() {
     let dir = create_limit_pushdown_fixture();
     let db = WechatDb::open(dir.path()).unwrap();

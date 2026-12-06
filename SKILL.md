@@ -145,17 +145,20 @@ ignore_tags = ["同事"]
 - `search` 当前**不会自动应用隐藏配置**
 - **隐私优先：** 当输出里出现 `[消息已隐藏]`，除非用户明确要求，agent 不应主动追加 `--show-hidden`
 
-### 3. 全局搜索关键词
+### 3. 搜索关键词
 
 ```bash
 welink search 周末 --limit 20
 # 优先查询 WeChat 自带的全文索引库，搜索通常在亚秒级完成
+welink search 终稿 --talker '123@chatroom' --since 1772600000 --until 1772700000 --limit 5 --format json
 ```
 
 **搜索语义：**
-- 中文按字拆分；英文支持 Porter stemming
-- 多词搜索为 AND 逻辑
-- `stats.scanned=0` 表示走微信内置全文索引；`stats.scanned>0` 表示退回到全量扫描
+- 原生全文索引对中文按字拆分，英文支持 Porter stemming，多词按 AND 匹配。缺少可用索引时，微令在已解码的消息内容中查找整个关键词，忽略大小写。
+- `--talker` 使用精确会话 ID，可直接取 `contacts` 的 `user_name`、`sessions` 的 `username` 或上一次搜索的 `talker`。`--since` 和 `--until` 均为包含边界的 Unix 秒，可单独使用。分页和总数均按选定范围计算。
+- 回读上下文时，取同一命中项的两个字段，运行 `welink query <talker> --around-sort-seq <sort_seq> --context 3`。原生全文索引的 `server_id` 为 0。同一 `sort_seq` 下可能有多条消息，可用发送者和内容确认原话。
+- 旧服务不支持搜索范围时，CLI 会提示版本差异。本机查询可加 `--no-server`。
+- 原生索引的 `stats.scanned` 为 0。回退扫描时它统计范围内实际扫描的消息行数，空会话也可能为 0。
 
 ### 4. 按条件过滤消息
 
@@ -163,6 +166,8 @@ welink search 周末 --limit 20
 welink query 张三 --type text           # 按类型：text/image/voice/video/emoji/app/system/revoke
 welink query 张三 --since 1772600000 --until 1772700000   # 时间范围（Unix 秒）
 ```
+
+`--type` 接受主类型名称或数值。查文件时可用 `--type app --format json`，再选 `sub_type == 6` 的记录。未知类型会返回参数错误。
 
 ### 4b. 锚点上下文查询
 
@@ -177,6 +182,7 @@ welink query 张三 --after-sort-seq 1773421188000 --limit 20       # 增量拉�
 - `--context` 默认 50，仅对 `around-*` 有效
 - `around-*` 参数与 `--since`/`--until`/`--all` 互斥
 - `--around-sort-seq`、`--around-server-id`、`--after-sort-seq` 三者互斥
+- `--after-sort-seq` 严格跳过指定序号。若单页在一组同序号消息中间结束，可用 `--around-sort-seq <末尾序号> --context 0` 取齐这一组，再向后读取。固定历史也可直接按 `--offset` 翻页。
 
 ### 5. 群聊查询
 
@@ -260,7 +266,7 @@ welink server status / stop / restart                      # 管理服务
 | `GET /api/v1/messages` | 消息查询 | `contact`（必填）, `limit`, `offset`, `since`, `until`, `type`, `order`, `around_sort_seq`, `around_server_id`, `after_sort_seq`, `context`, `show_hidden` |
 | `GET /api/v1/timeline` | 跨全部会话按时间批量读取消息 | `since`（必填）, `until`（必填）, `limit`, `offset`, `type`, `order`, `show_hidden` |
 | `GET /api/v1/media` | 媒体内容直出 | `server_id`（必填）, `talker`（必填）, `format=ogg\|mp3`（仅语音） |
-| `GET /api/v1/search` | 全文搜索 | `q`（必填）, `limit`, `offset` |
+| `GET /api/v1/search` | 全文搜索 | `q`（必填）, `talker`, `since`, `until`, `limit`, `offset` |
 | `GET /api/v1/events` | SSE 事件流 | 无 |
 
 图片响应会携带 `X-Wechat-Media-Quality: full|thumbnail`。服务会优先返回本机已有的高清/原图文件；若微信只下载过缩略图，则返回 `thumbnail`，调用方不应长期缓存，并可在微信下载原图后重试。
@@ -318,7 +324,7 @@ welink sessions                         # 4. 重试查询
 | query | `sort_seq`, `server_id`, `msg_type`, `sender`, `content`, `direction` |
 | timeline API | `sort_seq`, `server_id`, `msg_type`, `sender`, `talker`, `talker_display_name`, `create_time`, `direction`, `snippet`；统一按时间跨会话排序 |
 | contacts | `user_name`, `alias`, `remark`, `nick_name`, `avatar_url?`, `phone`, `labels` |
-| search | `server_id`, `talker`, `sender`, `snippet`, `hit_type` |
+| search | `talker`, `sort_seq`, `create_time`, `sender`, `snippet`, `server_id`, `hit_type` |
 
 **易混淆字段：**
 - contacts 用 `user_name`（下划线），sessions 用 `username`（无下划线）

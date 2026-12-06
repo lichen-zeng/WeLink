@@ -10,7 +10,7 @@ use crate::decode::{
 use crate::error::{DbError, ShardWarning};
 use crate::model::{
     effective_limit, split_local_type, AnchorMode, Message, MessageQuery, MessageQueryResult,
-    QueryStats, SortOrder,
+    QueryStats, SearchScope, SortOrder,
 };
 use crate::open::{MessageShard, SqlcipherKey, WechatDb};
 
@@ -142,7 +142,14 @@ impl WechatDb {
     /// 6. Apply post-filters (keyword, msg_type) in full-scan mode
     /// 7. Apply offset + limit (Rust is the authoritative paginator)
     pub fn query_messages(&self, query: &MessageQuery) -> Result<MessageQueryResult, DbError> {
-        let limit = effective_limit(query.limit);
+        self.query_messages_with_limit(query, effective_limit(query.limit))
+    }
+
+    fn query_messages_with_limit(
+        &self,
+        query: &MessageQuery,
+        limit: usize,
+    ) -> Result<MessageQueryResult, DbError> {
         let table_name = msg_table_name(&query.talker);
         let is_group = crate::model::is_group_chat(&query.talker);
 
@@ -209,9 +216,9 @@ impl WechatDb {
         // Sort all messages by (sort_seq, create_time, server_id) in requested direction
         match query.order {
             SortOrder::Asc => {
-                all_messages.sort_unstable_by_key(|m| (m.sort_seq, m.create_time, m.server_id))
+                all_messages.sort_by_key(|m| (m.sort_seq, m.create_time, m.server_id))
             }
-            SortOrder::Desc => all_messages.sort_unstable_by(|a, b| {
+            SortOrder::Desc => all_messages.sort_by(|a, b| {
                 (b.sort_seq, b.create_time, b.server_id).cmp(&(
                     a.sort_seq,
                     a.create_time,
@@ -258,6 +265,75 @@ impl WechatDb {
             stats: QueryStats {
                 total_rows,
                 filtered_count,
+                skipped,
+            },
+            shard_warnings,
+        })
+    }
+
+    /// Search decoded message content when the native full-text index is unavailable.
+    pub fn scan_message_search(
+        &self,
+        keyword: &str,
+        scope: &SearchScope,
+        limit: usize,
+        offset: usize,
+    ) -> Result<MessageQueryResult, DbError> {
+        let limit = effective_limit(limit);
+        let query_for = |talker: &str| {
+            MessageQuery::for_talker(talker)
+                .time_range(scope.since.unwrap_or(0), scope.until.unwrap_or(i64::MAX))
+                .keyword(keyword)
+                .with_filtered_count(true)
+        };
+        if let Some(talker) = &scope.talker {
+            return self.query_messages(&query_for(talker).limit(limit).offset(offset));
+        }
+
+        // A deep global page can need more than MAX_QUERY_LIMIT candidates from
+        // one chat. Decode each chat once and apply the public cap to the merged page.
+        let needed = offset.saturating_add(limit);
+        let mut candidates = Vec::new();
+        let mut total = 0;
+        let mut scanned = 0;
+        let mut skipped = 0;
+        let mut shard_warnings = Vec::new();
+        let trim = |items: &mut Vec<Message>| {
+            items.sort_by(|a, b| {
+                (b.sort_seq, b.create_time, b.server_id, &b.talker).cmp(&(
+                    a.sort_seq,
+                    a.create_time,
+                    a.server_id,
+                    &a.talker,
+                ))
+            });
+            items.truncate(needed);
+        };
+        let mut stmt = self
+            .session_conn
+            .prepare("SELECT DISTINCT username FROM SessionTable")?;
+        let talkers = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for talker in talkers {
+            let talker = talker?;
+            let page = self.query_messages_with_limit(&query_for(&talker), needed)?;
+            candidates.extend(page.items);
+            total += page
+                .stats
+                .filtered_count
+                .expect("requested the filtered count");
+            scanned += page.stats.total_rows;
+            skipped += page.stats.skipped;
+            shard_warnings.extend(page.shard_warnings);
+            if candidates.len() > needed.saturating_mul(2) {
+                trim(&mut candidates);
+            }
+        }
+        trim(&mut candidates);
+        Ok(MessageQueryResult {
+            items: candidates.into_iter().skip(offset).take(limit).collect(),
+            stats: QueryStats {
+                total_rows: scanned,
+                filtered_count: Some(total),
                 skipped,
             },
             shard_warnings,
@@ -893,6 +969,9 @@ fn build_regular_shard_sql(
     start_time: i64,
     end_time: i64,
 ) -> (String, Vec<i64>) {
+    // The per-shard LIMIT must select the same prefix as the global merge.
+    let dir = order.sql_keyword();
+    let order_by = format!("m.sort_seq {dir}, m.create_time {dir}, m.server_id {dir}");
     match mode {
         RegularQueryMode::FullScan => {
             let sql = format!(
@@ -900,9 +979,8 @@ fn build_regular_shard_sql(
                  FROM [{table}] m \
                  LEFT JOIN Name2Id n ON m.real_sender_id = n.rowid \
                  WHERE m.create_time >= ?1 AND m.create_time <= ?2 \
-                 ORDER BY m.sort_seq {order}, m.create_time {order}, m.server_id {order}",
+                 ORDER BY {order_by}",
                 table = table_name,
-                order = order.sql_keyword(),
             );
             (sql, vec![start_time, end_time])
         }
@@ -917,10 +995,9 @@ fn build_regular_shard_sql(
                      LEFT JOIN Name2Id n ON m.real_sender_id = n.rowid \
                      WHERE m.create_time >= ?1 AND m.create_time <= ?2 \
                        AND (m.local_type & 4294967295) = ?3 \
-                     ORDER BY m.sort_seq {order} \
+                     ORDER BY {order_by} \
                      LIMIT ?4",
                     table = table_name,
-                    order = order.sql_keyword(),
                 );
                 (
                     sql,
@@ -932,10 +1009,9 @@ fn build_regular_shard_sql(
                      FROM [{table}] m \
                      LEFT JOIN Name2Id n ON m.real_sender_id = n.rowid \
                      WHERE m.create_time >= ?1 AND m.create_time <= ?2 \
-                     ORDER BY m.sort_seq {order} \
+                     ORDER BY {order_by} \
                      LIMIT ?3",
                     table = table_name,
-                    order = order.sql_keyword(),
                 );
                 (sql, vec![start_time, end_time, *sql_limit as i64])
             }

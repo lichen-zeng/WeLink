@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ToSql};
 use serde::Serialize;
 
 use crate::error::DbError;
 use crate::fts::build_fts_query;
-use crate::model::split_local_type;
+use crate::model::{split_local_type, SearchScope};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -108,6 +108,24 @@ pub fn search_message_fts_with_cache(
     offset: usize,
     name2id_cache: Option<&HashMap<i64, String>>,
 ) -> Result<NativeFtsResult, DbError> {
+    search_scoped_message_fts(
+        conn,
+        keyword,
+        &SearchScope::default(),
+        limit,
+        offset,
+        name2id_cache,
+    )
+}
+
+pub fn search_scoped_message_fts(
+    conn: &Connection,
+    keyword: &str,
+    scope: &SearchScope,
+    limit: usize,
+    offset: usize,
+    name2id_cache: Option<&HashMap<i64, String>>,
+) -> Result<NativeFtsResult, DbError> {
     let fts_query = build_fts_query(keyword);
     if fts_query.is_empty() {
         return Ok(NativeFtsResult {
@@ -126,58 +144,52 @@ pub fn search_message_fts_with_cache(
         }
     };
 
-    // Build UNION ALL across all 4 shards (using real column names from message_fts.db)
-    let union_sql = "
-        SELECT acontent, message_local_id, sort_seq, local_type, session_id, sender_id, create_time
-            FROM message_fts_v4_0 WHERE message_fts_v4_0 MATCH ?1
-        UNION ALL
-        SELECT acontent, message_local_id, sort_seq, local_type, session_id, sender_id, create_time
-            FROM message_fts_v4_1 WHERE message_fts_v4_1 MATCH ?1
-        UNION ALL
-        SELECT acontent, message_local_id, sort_seq, local_type, session_id, sender_id, create_time
-            FROM message_fts_v4_2 WHERE message_fts_v4_2 MATCH ?1
-        UNION ALL
-        SELECT acontent, message_local_id, sort_seq, local_type, session_id, sender_id, create_time
-            FROM message_fts_v4_3 WHERE message_fts_v4_3 MATCH ?1
-        ORDER BY create_time DESC, sort_seq DESC, message_local_id DESC
-        LIMIT ?2 OFFSET ?3
-    ";
-
-    let count_sql = "
-        SELECT count(*) FROM (
-            SELECT 1 FROM message_fts_v4_0 WHERE message_fts_v4_0 MATCH ?1
-            UNION ALL
-            SELECT 1 FROM message_fts_v4_1 WHERE message_fts_v4_1 MATCH ?1
-            UNION ALL
-            SELECT 1 FROM message_fts_v4_2 WHERE message_fts_v4_2 MATCH ?1
-            UNION ALL
-            SELECT 1 FROM message_fts_v4_3 WHERE message_fts_v4_3 MATCH ?1
-        )
-    ";
-
-    // Count total matches
-    let total_hits: usize = conn.query_row(count_sql, rusqlite::params![fts_query], |row| {
-        row.get::<_, i64>(0)
-    })? as usize;
-
-    // Fetch paginated results
-    let mut stmt = conn.prepare(union_sql)?;
+    let mut filters = String::new();
+    let mut params: Vec<(&str, &dyn ToSql)> = vec![(":keyword", &fts_query)];
+    if let Some(talker) = &scope.talker {
+        filters.push_str(" AND session_id IN (SELECT rowid FROM name2id WHERE username = :talker)");
+        params.push((":talker", talker));
+    }
+    if let Some(since) = &scope.since {
+        filters.push_str(" AND create_time >= :since");
+        params.push((":since", since));
+    }
+    if let Some(until) = &scope.until {
+        filters.push_str(" AND create_time <= :until");
+        params.push((":until", until));
+    }
+    let shard_union = |columns: &str| {
+        (0..4)
+            .map(|shard| {
+                let table = format!("message_fts_v4_{shard}");
+                format!("SELECT {columns} FROM {table} WHERE {table} MATCH :keyword{filters}")
+            })
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ")
+    };
+    let count_sql = format!("SELECT count(*) FROM ({})", shard_union("1"));
+    let total_hits =
+        conn.query_row(&count_sql, params.as_slice(), |row| row.get::<_, i64>(0))? as usize;
+    let columns =
+        "acontent, message_local_id, sort_seq, local_type, session_id, sender_id, create_time";
+    let page_sql = format!("{} ORDER BY create_time DESC, sort_seq DESC, message_local_id DESC, session_id DESC LIMIT :limit OFFSET :offset", shard_union(columns));
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+    params.extend([(":limit", &limit as &dyn ToSql), (":offset", &offset)]);
+    let mut stmt = conn.prepare(&page_sql)?;
 
     let rows: Vec<(String, i64, i64, i64, i64, i64, i64)> = stmt
-        .query_map(
-            rusqlite::params![fts_query, limit as i64, offset as i64],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?, // acontent
-                    row.get::<_, i64>(1)?,    // message_local_id
-                    row.get::<_, i64>(2)?,    // sort_seq
-                    row.get::<_, i64>(3)?,    // local_type
-                    row.get::<_, i64>(4)?,    // session_id
-                    row.get::<_, i64>(5)?,    // sender_id
-                    row.get::<_, i64>(6)?,    // create_time
-                ))
-            },
-        )?
+        .query_map(params.as_slice(), |row| {
+            Ok((
+                row.get::<_, String>(0)?, // acontent
+                row.get::<_, i64>(1)?,    // message_local_id
+                row.get::<_, i64>(2)?,    // sort_seq
+                row.get::<_, i64>(3)?,    // local_type
+                row.get::<_, i64>(4)?,    // session_id
+                row.get::<_, i64>(5)?,    // sender_id
+                row.get::<_, i64>(6)?,    // create_time
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let hits: Vec<NativeFtsHit> = rows

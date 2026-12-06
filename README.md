@@ -146,6 +146,7 @@ welink sessions --limit 10             # 最近会话
 welink contacts --search 张三           # 搜索联系人
 welink query 张三 --limit 20            # 查某人的消息
 welink search 周末 --limit 20           # 全局关键词搜索
+welink search 周末 --talker '123@chatroom' --since 1772600000 --format json  # 限定会话和时间
 welink query 张三 --type text           # 按消息类型过滤
 welink query 周末爬山群                  # 群聊消息
 welink export 张三 -o /tmp/export --all --format json  # 导出会话
@@ -153,6 +154,8 @@ welink watch --poll --poll-ms 3000      # 实时监听新消息
 ```
 
 如果本机已启动 `server run` 服务，查询命令会自动复用 REST API（默认探测 `http://127.0.0.1:9100`）。可用 `--no-server` 强制本地查询，或 `--server-only` 强制远程。
+
+拿到搜索结果后，把命中项的 `talker` 和 `sort_seq` 传给 `welink query <talker> --around-sort-seq <sort_seq> --context 3`，即可查看原话和前后文。
 
 ### 5. 媒体解密
 

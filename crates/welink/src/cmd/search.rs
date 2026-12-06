@@ -1,8 +1,12 @@
 use std::path::PathBuf;
 
 use wx_context::{register_mm_fts_tokenizer, AccountContext, ContactResolver, ResolveParams};
+use wx_db::native_fts::search_scoped_message_fts;
+use wx_db::SearchScope;
 
-use super::thin_client::{ThinClient, ThinClientCliArgs, ThinClientOptions};
+use super::thin_client::{
+    ThinClient, ThinClientCliArgs, ThinClientError, ThinClientErrorKind, ThinClientOptions,
+};
 use crate::output::{JsonEnvelope, PagingMeta, StatsMeta};
 use crate::schema::{enrich_message_as_hit, enrich_native_fts_hit, SearchHit};
 use crate::util::{
@@ -17,6 +21,7 @@ use crate::OutputFormat;
 #[allow(clippy::too_many_arguments)]
 pub fn cmd_search(
     keyword: &str,
+    scope: SearchScope,
     data_dir: Option<PathBuf>,
     account: Option<String>,
     key: Option<String>,
@@ -26,13 +31,30 @@ pub fn cmd_search(
     format: OutputFormat,
     server: ThinClientCliArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    scope.validate()?;
     let options = ThinClientOptions::resolve_from_process_env(server);
     let effective_limit = effective_limit_all(all, limit);
 
     let envelope = try_remote_or_local(
         &options,
-        |client| fetch_remote_search(client, keyword, effective_limit, offset),
-        || load_local_search(keyword, data_dir, account, key, effective_limit, offset),
+        |client, health| {
+            if scope.is_scoped() && !health.scoped_search {
+                return Err(ThinClientError::new(ThinClientErrorKind::BadRequest,
+                    "the connected server does not support search filters. For a local account use --no-server, or use a server with scoped_search support"));
+            }
+            fetch_remote_search(client, keyword, &scope, effective_limit, offset)
+        },
+        || {
+            load_local_search(
+                keyword,
+                &scope,
+                data_dir,
+                account,
+                key,
+                effective_limit,
+                offset,
+            )
+        },
         "search",
     )?;
     print_search_output(&envelope, format)
@@ -40,6 +62,7 @@ pub fn cmd_search(
 
 fn load_local_search(
     keyword: &str,
+    scope: &SearchScope,
     data_dir: Option<PathBuf>,
     account: Option<String>,
     key: Option<String>,
@@ -62,65 +85,68 @@ fn load_local_search(
 
     let search_start = std::time::Instant::now();
 
-    // --- Native FTS search → fallback to scan ---
-    let use_fallback = match db.message_fts_path.as_deref() {
-        Some(fts_path) => match db.open_related_readonly(fts_path).and_then(|conn| {
+    if let Some(fts_path) = db.message_fts_path.as_deref() {
+        match db.open_related_readonly(fts_path).and_then(|conn| {
             register_mm_fts_tokenizer(&conn).map_err(wx_db::DbError::FtsInit)?;
-            Ok(conn)
+            search_scoped_message_fts(&conn, keyword, scope, effective_limit, offset, None)
         }) {
-            Ok(conn) => {
-                match wx_db::native_fts::search_message_fts(&conn, keyword, effective_limit, offset)
-                {
-                    Ok(result) => {
-                        return native_fts_envelope(
-                            result,
-                            &resolver,
-                            self_wxid,
-                            effective_limit,
-                            offset,
-                            &search_start,
-                        );
-                    }
-                    Err(e) => {
-                        eprintln!("Native FTS query failed, falling back to scan: {e}");
-                        true
-                    }
-                }
+            Ok(result) => {
+                return Ok(native_fts_envelope(
+                    result,
+                    &resolver,
+                    self_wxid,
+                    effective_limit,
+                    offset,
+                    &search_start,
+                ));
             }
-            Err(e) => {
-                eprintln!("Cannot open FTS DB, falling back to scan: {e}");
-                true
-            }
-        },
-        None => {
-            // No native FTS DB available — silent fallback
-            true
+            Err(e) => eprintln!("Native FTS unavailable, falling back to scan: {e}"),
         }
-    };
+    }
 
-    debug_assert!(use_fallback);
-    scan_envelope(
+    let envelope = scan_envelope(
         keyword,
+        scope,
         &db,
         &resolver,
         self_wxid,
         effective_limit,
         offset,
         &search_start,
-    )
+    )?;
+    for warning in &envelope.stats.shard_warnings {
+        eprintln!("warning: shard {}: {}", warning.path, warning.reason);
+    }
+    if envelope.stats.skipped > 0 {
+        eprintln!(
+            "warning: {} messages skipped (decode error)",
+            envelope.stats.skipped
+        );
+    }
+    Ok(envelope)
 }
 
 fn fetch_remote_search(
     client: &ThinClient,
     keyword: &str,
+    scope: &SearchScope,
     limit: usize,
     offset: usize,
-) -> Result<JsonEnvelope<SearchHit>, super::thin_client::ThinClientError> {
-    let query = vec![
+) -> Result<JsonEnvelope<SearchHit>, ThinClientError> {
+    let mut query = vec![
         ("q".to_string(), keyword.to_string()),
         ("limit".to_string(), limit.to_string()),
         ("offset".to_string(), offset.to_string()),
     ];
+    if let Some(talker) = &scope.talker {
+        query.push(("talker".to_string(), talker.clone()));
+    }
+    if let Some(since) = scope.since {
+        query.push(("since".to_string(), since.to_string()));
+    }
+    if let Some(until) = scope.until {
+        query.push(("until".to_string(), until.to_string()));
+    }
     client.get_json("/api/v1/search", &query)
 }
 
@@ -171,14 +197,14 @@ fn display_name_only<'a>(display: &'a str, wxid: &str) -> &'a str {
 }
 
 /// Native FTS path: return the existing JSON envelope contract.
-fn native_fts_envelope(
+pub(super) fn native_fts_envelope(
     result: wx_db::NativeFtsResult,
     resolver: &ContactResolver,
     self_wxid: &str,
     limit: usize,
     offset: usize,
     search_start: &std::time::Instant,
-) -> Result<JsonEnvelope<SearchHit>, Box<dyn std::error::Error>> {
+) -> JsonEnvelope<SearchHit> {
     let total_hits = result.total_hits;
     let returned = result.hits.len();
 
@@ -187,13 +213,13 @@ fn native_fts_envelope(
         .into_iter()
         .map(|hit| enrich_native_fts_hit(hit, self_wxid, resolver))
         .collect();
-    Ok(JsonEnvelope {
+    JsonEnvelope {
         items: enriched,
         paging: PagingMeta {
             limit,
             offset,
             returned,
-            has_more: offset + returned < total_hits,
+            has_more: offset.saturating_add(returned) < total_hits,
             total: total_hits,
         },
         stats: StatsMeta {
@@ -202,103 +228,24 @@ fn native_fts_envelope(
             elapsed_ms: Some(search_start.elapsed().as_millis() as u64),
             shard_warnings: Vec::new(),
         },
-    })
+    }
 }
 
-/// Existing scan path: iterate all sessions, query_messages per session, collect + sort + paginate.
 #[allow(clippy::too_many_arguments)]
-fn scan_envelope(
+pub(super) fn scan_envelope(
     keyword: &str,
+    scope: &SearchScope,
     db: &wx_db::WechatDb,
     resolver: &ContactResolver,
     self_wxid: &str,
-    effective_limit: usize,
+    limit: usize,
     offset: usize,
     search_start: &std::time::Instant,
-) -> Result<JsonEnvelope<SearchHit>, Box<dyn std::error::Error>> {
-    // Paginate through ALL sessions so we never miss conversations.
-    let mut all_sessions = Vec::new();
-    let page_size = wx_db::MAX_QUERY_LIMIT;
-    let mut sess_offset = 0;
-    loop {
-        let page = db.query_sessions(
-            &wx_db::SessionQuery::new()
-                .limit(page_size)
-                .offset(sess_offset),
-        )?;
-        if page.items.is_empty() {
-            break;
-        }
-        sess_offset += page.items.len();
-        all_sessions.extend(page.items);
-        if sess_offset >= page.stats.total_rows {
-            break;
-        }
-    }
-
-    let mut all_hits: Vec<(wx_db::Message, String)> = Vec::new();
-    let mut total_scanned: usize = 0;
-    let mut total_skipped: usize = 0;
-    let mut all_shard_warnings: Vec<wx_db::ShardWarning> = Vec::new();
-
-    for session in &all_sessions {
-        // BUG FIX: per-session query uses MAX_QUERY_LIMIT (not user limit)
-        let query = wx_db::MessageQuery::for_talker(&session.username)
-            .keyword(keyword)
-            .limit(wx_db::MAX_QUERY_LIMIT);
-
-        let result = db.query_messages(&query)?;
-        total_scanned += result.stats.total_rows;
-        total_skipped += result.stats.skipped;
-        all_shard_warnings.extend(result.shard_warnings);
-        for msg in result.items {
-            all_hits.push((msg, session.username.clone()));
-        }
-    }
-
-    for w in &all_shard_warnings {
-        eprintln!("warning: shard {}: {}", w.path, w.reason);
-    }
-    if total_skipped > 0 {
-        eprintln!("warning: {} messages skipped (decode error)", total_skipped);
-    }
-
-    // Sort by (sort_seq DESC, create_time DESC, server_id DESC) to align with
-    // query_messages() stable ordering. server_id provides a unique tie-breaker.
-    all_hits.sort_by(|a, b| {
-        b.0.sort_seq
-            .cmp(&a.0.sort_seq)
-            .then_with(|| b.0.create_time.cmp(&a.0.create_time))
-            .then_with(|| b.0.server_id.cmp(&a.0.server_id))
+) -> Result<JsonEnvelope<SearchHit>, wx_db::DbError> {
+    let result = db.scan_message_search(keyword, scope, limit, offset)?;
+    let mut envelope = JsonEnvelope::from_message_query_result(result, limit, offset, |message| {
+        enrich_message_as_hit(message, self_wxid, resolver)
     });
-
-    let total_hits = all_hits.len();
-    // Apply offset + limit
-    let page: Vec<_> = all_hits
-        .into_iter()
-        .skip(offset)
-        .take(effective_limit)
-        .collect();
-
-    let enriched: Vec<_> = page
-        .into_iter()
-        .map(|(m, talker)| enrich_message_as_hit(m, talker, self_wxid, resolver))
-        .collect();
-    let returned = enriched.len();
-    Ok(JsonEnvelope {
-        items: enriched,
-        paging: PagingMeta {
-            limit: effective_limit,
-            offset,
-            returned,
-            has_more: offset + returned < total_hits,
-            total: total_hits,
-        },
-        stats: StatsMeta {
-            scanned: total_scanned,
-            skipped: total_skipped,
-            elapsed_ms: Some(search_start.elapsed().as_millis() as u64),
-            shard_warnings: all_shard_warnings,
-        },
-    })
+    envelope.stats.elapsed_ms = Some(search_start.elapsed().as_millis() as u64);
+    Ok(envelope)
 }

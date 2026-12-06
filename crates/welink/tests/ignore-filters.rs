@@ -260,6 +260,46 @@ fn create_fixture() -> Fixture {
     Fixture { root }
 }
 
+#[test]
+fn scoped_scan_returns_only_matching_rows_and_counts() {
+    let dir = TempDir::new().unwrap();
+    create_account(dir.path(), ACCOUNT_SCOPE_A);
+    let data = dir.path().join(ACCOUNT_SCOPE_A);
+    let search = |extra: &[&str]| {
+        let mut args = vec![
+            "search",
+            "says",
+            "--no-server",
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--key",
+            TEST_KEY_HEX,
+            "--format",
+            "json",
+        ];
+        args.extend_from_slice(extra);
+        run_json(dir.path(), &args)
+    };
+    let all = search(&[]);
+    assert_eq!(all["paging"]["total"], 2);
+    let found = search(&[
+        "--talker",
+        TALKER_ALICE,
+        "--since",
+        "1700000301",
+        "--until",
+        "1700000301",
+    ]);
+    assert_eq!(found["paging"]["total"], 1);
+    assert_eq!(found["items"][0]["server_id"], 2001);
+    assert_eq!(found["items"][0]["talker"], TALKER_ALICE);
+    assert_eq!(found["stats"]["scanned"], 1);
+    let exhausted = search(&["--talker", TALKER_ALICE, "--offset", "1"]);
+    assert_eq!(exhausted["paging"]["total"], 1);
+    assert_eq!(exhausted["paging"]["returned"], 0);
+    assert_eq!(exhausted["paging"]["has_more"], false);
+}
+
 fn write_settings(home: &Path) {
     let config_dir = home.join(".config").join("wechat-utils");
     fs::create_dir_all(&config_dir).expect("create config dir");

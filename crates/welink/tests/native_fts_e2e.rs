@@ -11,6 +11,8 @@
 use rusqlite::Connection;
 use wx_context::register_mm_fts_tokenizer;
 use wx_db::native_fts::search_message_fts;
+use wx_db::native_fts::search_scoped_message_fts;
+use wx_db::SearchScope;
 
 // ---------------------------------------------------------------------------
 // Test fixture setup
@@ -188,6 +190,37 @@ fn name2id_resolution() {
     let hit = &result.hits[0];
     assert_eq!(hit.talker, "wxid_alice");
     assert_eq!(hit.sender, "wxid_bob");
+}
+
+#[test]
+fn scoped_search_filters_before_count_and_pagination() {
+    let db = build_test_db();
+    db.execute_batch("INSERT INTO name2id VALUES (1, 'group@chatroom'), (2, 'wxid_other');")
+        .unwrap();
+    for (shard, chat, time) in [(0, 1, 10), (1, 1, 20), (2, 1, 30), (3, 2, 30), (0, 1, 40)] {
+        insert_msg(&db, shard, "终稿", time * 1000, 1, chat, 2, time);
+    }
+    let scope = SearchScope {
+        talker: Some("group@chatroom".into()),
+        since: Some(20),
+        until: Some(30),
+    };
+    let page = search_scoped_message_fts(&db, "终稿", &scope, 1, 1, None).unwrap();
+    assert_eq!(page.total_hits, 2);
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(page.hits[0].create_time, 20);
+    assert_eq!(page.hits[0].talker, "group@chatroom");
+
+    let missing = SearchScope {
+        talker: Some("missing".into()),
+        ..scope
+    };
+    assert_eq!(
+        search_scoped_message_fts(&db, "终稿", &missing, 5, 0, None)
+            .unwrap()
+            .total_hits,
+        0
+    );
 }
 
 /// Result ordering: create_time DESC, sort_seq DESC.

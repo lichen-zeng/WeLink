@@ -232,6 +232,122 @@ fn search_can_use_remote_json_path() {
 }
 
 #[test]
+fn scoped_search_refuses_a_server_that_would_ignore_filters() {
+    let (url, server) = spawn_sequence_server(1, |request, _| {
+        assert!(request.starts_with("GET /api/v1/health"));
+        http_response("200 OK", r#"{"ready":true}"#)
+    });
+    let output = Command::new(bin())
+        .args([
+            "search",
+            "hello",
+            "--talker",
+            "team@chatroom",
+            "--server-url",
+            &url,
+            "--server-only",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("does not support search filters"));
+    server.join().unwrap();
+}
+
+#[test]
+fn scoped_search_sends_all_filters_to_a_capable_server() {
+    let (url, server) = spawn_sequence_server(2, |request, index| {
+        if index == 0 {
+            return http_response("200 OK", r#"{"ready":true,"scoped_search":true}"#);
+        }
+        assert!(request.starts_with("GET /api/v1/search?"));
+        for param in [
+            "talker=team%40chatroom",
+            "since=20",
+            "until=30",
+            "limit=1",
+            "offset=2",
+        ] {
+            assert!(request.contains(param), "{request}");
+        }
+        empty_envelope_response()
+    });
+    let output = Command::new(bin())
+        .args([
+            "search",
+            "hello",
+            "--talker",
+            "team@chatroom",
+            "--since",
+            "20",
+            "--until",
+            "30",
+            "--limit",
+            "1",
+            "--offset",
+            "2",
+            "--server-url",
+            &url,
+            "--server-only",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    server.join().unwrap();
+}
+
+#[test]
+fn query_rejects_unknown_types_before_connecting() {
+    let output = Command::new(bin())
+        .args([
+            "query",
+            "wxid_test",
+            "--type",
+            "tezt",
+            "--server-only",
+            "--server-url",
+            "http://127.0.0.1:1",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown message type 'tezt'"));
+}
+
+#[test]
+fn ignored_context_keeps_query_on_the_selected_server() {
+    let (url, server) = spawn_sequence_server(2, |request, index| {
+        if index == 0 {
+            return http_response("200 OK", r#"{"ready":true}"#);
+        }
+        assert!(request.starts_with("GET /api/v1/messages?"));
+        assert!(!request.contains("context="));
+        empty_envelope_response()
+    });
+    let output = Command::new(bin())
+        .args([
+            "query",
+            "wxid_test",
+            "--context",
+            "2",
+            "--server-only",
+            "--server-url",
+            &url,
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    server.join().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--context is only meaningful"));
+}
+
+#[test]
 fn sessions_show_hidden_is_forwarded_only_when_requested() {
     let (base_url, handle) = spawn_sequence_server(2, |request, index| match index {
         0 => http_response("200 OK", "{\"ready\":true}"),

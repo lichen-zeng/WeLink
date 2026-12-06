@@ -209,6 +209,30 @@ pub struct QueryResult<T> {
     pub stats: QueryStats,
 }
 
+/// Exact conversation ID and inclusive Unix-second bounds shared by both search backends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchScope {
+    pub talker: Option<String>,
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+}
+
+impl SearchScope {
+    pub fn is_scoped(&self) -> bool {
+        self.talker.is_some() || self.since.is_some() || self.until.is_some()
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.talker.as_deref().is_some_and(|s| s.trim().is_empty()) {
+            return Err("talker must be a non-empty conversation ID");
+        }
+        if matches!((self.since, self.until), (Some(start), Some(end)) if start > end) {
+            return Err("since must be less than or equal to until");
+        }
+        Ok(())
+    }
+}
+
 /// A message query result with shard-level fault tolerance.
 ///
 /// Unlike [`QueryResult<T>`] which propagates errors, this type collects

@@ -155,7 +155,6 @@ pub fn enrich_native_fts_hit(
 
 pub fn enrich_message_as_hit(
     msg: Message,
-    talker: String,
     self_wxid: &str,
     resolver: &ContactResolver,
 ) -> SearchHit {
@@ -163,8 +162,8 @@ pub fn enrich_message_as_hit(
     let snippet = format_content(&msg);
     SearchHit {
         server_id: msg.server_id,
-        talker_display_name: resolver.display_with_id(&talker),
-        talker,
+        talker_display_name: resolver.display_with_id(&msg.talker),
+        talker: msg.talker,
         sender_display_name: resolver.display_with_id(&msg.sender),
         sender: msg.sender,
         direction,
