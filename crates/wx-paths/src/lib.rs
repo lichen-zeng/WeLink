@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use platform::PlatformBaseDirs;
 
-/// Centralized path resolution for wx-cli.
+/// Centralized path resolution for welink.
 ///
 /// All implicit/system-managed paths (config, cache, state, logs, temp) are
 /// resolved through this struct. User-specified output paths (decrypt --output,
@@ -88,8 +88,8 @@ impl AppPaths {
 
     /// Config directory.
     ///
-    /// macOS: `~/Library/Application Support/wx-cli/config/`
-    /// Linux: `~/.config/wx-cli/`
+    /// macOS: `~/Library/Application Support/welink/config/`
+    /// Linux: `~/.config/welink/`
     pub fn config_dir(&self) -> PathBuf {
         self.config_root.clone()
     }
@@ -106,7 +106,7 @@ impl AppPaths {
 
     // ── Cache ──
 
-    /// Cache root: `~/Library/Caches/wx-cli/` (macOS)
+    /// Cache root: `~/Library/Caches/welink/` (macOS)
     pub fn cache_root(&self) -> &Path {
         &self.cache_root
     }
@@ -123,7 +123,7 @@ impl AppPaths {
 
     // ── State ──
 
-    /// State root: `~/Library/Application Support/wx-cli/state/` (macOS)
+    /// State root: `~/Library/Application Support/welink/state/` (macOS)
     pub fn state_root(&self) -> &Path {
         &self.state_root
     }
@@ -156,7 +156,7 @@ impl AppPaths {
 
     // ── Logs ──
 
-    /// Logs directory: `~/Library/Logs/wx-cli/` (macOS)
+    /// Logs directory: `~/Library/Logs/welink/` (macOS)
     pub fn logs_dir(&self) -> &Path {
         &self.logs_root
     }
@@ -199,9 +199,9 @@ impl AppPaths {
 
     // ── Temp (associated fns — system-level, no &self) ──
 
-    /// Temp root: `std::env::temp_dir()/wx-cli/`
+    /// Temp root: `std::env::temp_dir()/welink/`
     pub fn temp_root() -> PathBuf {
-        std::env::temp_dir().join("wx-cli")
+        std::env::temp_dir().join("welink")
     }
 
     /// `<temp_root>/lldb/wechat_capture_key.py`
@@ -295,22 +295,22 @@ mod tests {
     }
 
     #[test]
-    fn config_dir_uses_wx_cli_namespace() {
+    fn config_dir_uses_welink_namespace() {
         let ap = AppPaths::new().unwrap();
         let config = ap.config_dir();
         assert!(
-            config.to_str().unwrap().contains("wx-cli"),
-            "config_dir should contain wx-cli: {:?}",
+            config.to_str().unwrap().contains("welink"),
+            "config_dir should contain welink: {:?}",
             config
         );
     }
 
     #[test]
-    fn temp_root_uses_wx_cli_namespace() {
+    fn temp_root_uses_welink_namespace() {
         let temp = AppPaths::temp_root();
         assert!(
-            temp.to_str().unwrap().ends_with("wx-cli"),
-            "temp_root should end with wx-cli: {:?}",
+            temp.to_str().unwrap().ends_with("welink"),
+            "temp_root should end with welink: {:?}",
             temp
         );
     }
@@ -455,7 +455,7 @@ mod tests {
                 config
                     .to_str()
                     .unwrap()
-                    .contains("Application Support/wx-cli/config"),
+                    .contains("Application Support/welink/config"),
                 "macOS config should be under Application Support: {:?}",
                 config
             );
@@ -466,7 +466,7 @@ mod tests {
             let ap = AppPaths::new().unwrap();
             let cache = ap.cache_root();
             assert!(
-                cache.to_str().unwrap().contains("Library/Caches/wx-cli"),
+                cache.to_str().unwrap().contains("Library/Caches/welink"),
                 "macOS cache should be under Library/Caches: {:?}",
                 cache
             );
@@ -480,7 +480,7 @@ mod tests {
                 state
                     .to_str()
                     .unwrap()
-                    .contains("Application Support/wx-cli/state"),
+                    .contains("Application Support/welink/state"),
                 "macOS state should be under Application Support: {:?}",
                 state
             );
@@ -491,7 +491,7 @@ mod tests {
             let ap = AppPaths::new().unwrap();
             let logs = ap.logs_dir();
             assert!(
-                logs.to_str().unwrap().contains("Library/Logs/wx-cli"),
+                logs.to_str().unwrap().contains("Library/Logs/welink"),
                 "macOS logs should be under Library/Logs: {:?}",
                 logs
             );

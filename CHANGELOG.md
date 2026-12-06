@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06
+
+Read persisted WeChat conversations, search messages, retrieve their context and export locally available media with `welink`.
+
 ## [0.7.4] - 2026-07-22
 
 ### Features

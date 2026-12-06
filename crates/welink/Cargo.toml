@@ -1,10 +1,10 @@
 [package]
-name = "wx-cli"
+name = "welink"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "wx-cli"
+name = "welink"
 path = "src/main.rs"
 
 [features]

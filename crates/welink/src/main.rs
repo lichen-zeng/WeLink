@@ -16,8 +16,8 @@ pub(crate) mod visibility_projection;
 
 #[derive(Parser)]
 #[command(
-    name = "wx-cli",
-    about = "WeChat database decryption tool (macOS 4.1.x)"
+    name = "welink",
+    about = "WeLink — read and search local WeChat history on macOS"
 )]
 struct Cli {
     #[command(subcommand)]

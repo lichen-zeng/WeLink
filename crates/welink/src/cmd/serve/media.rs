@@ -625,7 +625,7 @@ fn map_audio_err(server_id: i64, format: MediaFormat, err: wx_media::MediaError)
     match err {
         wx_media::MediaError::FfmpegNotFound => voice_transcode_unavailable(server_id, format),
         wx_media::MediaError::AudioFeatureDisabled => ServeError::Internal(format!(
-            "voice transcoding for server_id={server_id} is unavailable because wx-cli was built without the 'audio' feature"
+            "voice transcoding for server_id={server_id} is unavailable because welink was built without the 'audio' feature"
         )),
         wx_media::MediaError::FfmpegFailed { .. }
         | wx_media::MediaError::SilkDecodeFailed { .. } => ServeError::Upstream(format!(

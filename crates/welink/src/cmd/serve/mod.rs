@@ -310,7 +310,7 @@ pub async fn cmd_serve(
     } else {
         "disabled"
     };
-    eprintln!("wx-cli server worker: listening on http://{bind_addr}");
+    eprintln!("welink server worker: listening on http://{bind_addr}");
     eprintln!("  SSE endpoint: GET /api/v1/events");
     eprintln!("  REST endpoints:");
     eprintln!("    GET /api/v1/health");

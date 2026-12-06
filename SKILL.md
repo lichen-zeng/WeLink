@@ -1,13 +1,13 @@
 ---
-name: wx-cli
+name: welink
 description: Use when the user asks about their WeChat messages, contacts, conversations, chat history, or needs to decrypt/search WeChat data. Provides structured CLI commands for querying encrypted WeChat macOS databases.
 ---
 
-# wx-cli — WeChat 数据查询工具
+# welink — WeChat 数据查询工具
 
 ## Overview
 
-`wx-cli` 解密并查询 WeChat macOS 加密数据库。零参数即可运行——自动检测账号、密钥和数据目录。
+`welink` 解密并查询 WeChat macOS 加密数据库。零参数即可运行——自动检测账号、密钥和数据目录。
 
 **核心原则：** 用 `--format json` 获取结构化数据供分析；用默认 text 格式展示给用户。
 
@@ -23,49 +23,49 @@ description: Use when the user asks about their WeChat messages, contacts, conve
 
 | 需求 | 命令 |
 |------|------|
-| 当前状态 | `wx-cli status` |
-| **密钥提取（推荐）** | `wx-cli key extract` |
-| 手动设置数据库密钥 | `wx-cli key set <account_id> <hex_key>` |
-| 手动设置图片密钥 | `wx-cli key set-image <account_id> <image_key>` |
-| 已存密钥列表 | `wx-cli key list` |
-| 解密数据库 | `wx-cli decrypt` |
-| 增量解密 | `wx-cli decrypt --incremental` |
-| 解密图片（自动推导密钥）| `wx-cli decode-image <路径> -d <data_dir>` |
-| 解密图片（手动 V2 key）| `wx-cli media decrypt-dat <路径> --v2-key <key>` |
-| 解密图片（KeyStore）| `wx-cli decode-image <路径> --account <account_id>` |
-| 提取语音 | `wx-cli media extract-voice --media-dir <dir> <svr_id>` |
-| 提取语音（原始 SILK）| `wx-cli media extract-voice --media-dir <dir> <svr_id> --raw` |
-| 解密视频号视频 | `wx-cli media decrypt-video <文件> --seed <seed>` |
-| 查询 hardlink 路径 | `wx-cli media resolve-path --db <hardlink.db> <key>` |
-| 检查 DB 文件 | `wx-cli info <db_file>` |
-| 版本信息 | `wx-cli --version` |
-| 最近会话列表 | `wx-cli sessions` |
-| 查看系统路径 | `wx-cli paths` |
-| 查看系统路径（JSON） | `wx-cli paths --json` |
-| 忽略隐藏配置查看完整会话列表 | `wx-cli sessions --show-hidden` |
-| 搜索联系人 | `wx-cli contacts --search <关键词>` |
-| 忽略隐藏配置搜索联系人 | `wx-cli contacts --search <关键词> --show-hidden` |
-| 查某人的消息 | `wx-cli query <联系人名/账号ID>` |
-| 忽略隐藏配置查看消息 | `wx-cli query <联系人> --show-hidden` |
-| 定位某条消息上下文 | `wx-cli query <联系人> --around-sort-seq <seq> --context 10` |
-| 按 server_id 定位上下文 | `wx-cli query <联系人> --around-server-id <id> --context 10` |
-| 增量拉取新消息 | `wx-cli query <联系人> --after-sort-seq <seq> --limit 20` |
-| 全局搜索关键词 | `wx-cli search <关键词>` |
-| **导出会话（TXT，默认并行）** | `wx-cli export <联系人> -o <目录> --all` |
-| **导出会话（JSON，默认并行）** | `wx-cli export <联系人> -o <目录> --all --format json` |
-| 忽略隐藏配置导出会话 | `wx-cli export <联系人> -o <目录> --all --show-hidden` |
-| 导出（无媒体） | `wx-cli export <联系人> -o <目录> --all --no-media` |
-| **启动 HTTP API** | `wx-cli server run` |
-| 查看 HTTP 服务状态 | `wx-cli server status` |
-| 停止 HTTP 服务 | `wx-cli server stop` |
-| 重启 HTTP 服务 | `wx-cli server restart` |
-| HTTP API（远程） | `wx-cli server run --host 0.0.0.0 --token <secret>` |
-| 实时监听会话变化 | `wx-cli watch` |
-| 实时监听（忽略隐藏配置） | `wx-cli watch --show-hidden` |
-| 实时监听（轮询） | `wx-cli watch --poll --poll-ms 3000` |
-| 实时监听（文件事件模式） | `wx-cli watch --fsnotify` |
-| 前置条件检查 | `wx-cli doctor` |
-| 前置条件检查 + 修复建议 | `wx-cli doctor --fix` |
+| 当前状态 | `welink status` |
+| **密钥提取（推荐）** | `welink key extract` |
+| 手动设置数据库密钥 | `welink key set <account_id> <hex_key>` |
+| 手动设置图片密钥 | `welink key set-image <account_id> <image_key>` |
+| 已存密钥列表 | `welink key list` |
+| 解密数据库 | `welink decrypt` |
+| 增量解密 | `welink decrypt --incremental` |
+| 解密图片（自动推导密钥）| `welink decode-image <路径> -d <data_dir>` |
+| 解密图片（手动 V2 key）| `welink media decrypt-dat <路径> --v2-key <key>` |
+| 解密图片（KeyStore）| `welink decode-image <路径> --account <account_id>` |
+| 提取语音 | `welink media extract-voice --media-dir <dir> <svr_id>` |
+| 提取语音（原始 SILK）| `welink media extract-voice --media-dir <dir> <svr_id> --raw` |
+| 解密视频号视频 | `welink media decrypt-video <文件> --seed <seed>` |
+| 查询 hardlink 路径 | `welink media resolve-path --db <hardlink.db> <key>` |
+| 检查 DB 文件 | `welink info <db_file>` |
+| 版本信息 | `welink --version` |
+| 最近会话列表 | `welink sessions` |
+| 查看系统路径 | `welink paths` |
+| 查看系统路径（JSON） | `welink paths --json` |
+| 忽略隐藏配置查看完整会话列表 | `welink sessions --show-hidden` |
+| 搜索联系人 | `welink contacts --search <关键词>` |
+| 忽略隐藏配置搜索联系人 | `welink contacts --search <关键词> --show-hidden` |
+| 查某人的消息 | `welink query <联系人名/账号ID>` |
+| 忽略隐藏配置查看消息 | `welink query <联系人> --show-hidden` |
+| 定位某条消息上下文 | `welink query <联系人> --around-sort-seq <seq> --context 10` |
+| 按 server_id 定位上下文 | `welink query <联系人> --around-server-id <id> --context 10` |
+| 增量拉取新消息 | `welink query <联系人> --after-sort-seq <seq> --limit 20` |
+| 全局搜索关键词 | `welink search <关键词>` |
+| **导出会话（TXT，默认并行）** | `welink export <联系人> -o <目录> --all` |
+| **导出会话（JSON，默认并行）** | `welink export <联系人> -o <目录> --all --format json` |
+| 忽略隐藏配置导出会话 | `welink export <联系人> -o <目录> --all --show-hidden` |
+| 导出（无媒体） | `welink export <联系人> -o <目录> --all --no-media` |
+| **启动 HTTP API** | `welink server run` |
+| 查看 HTTP 服务状态 | `welink server status` |
+| 停止 HTTP 服务 | `welink server stop` |
+| 重启 HTTP 服务 | `welink server restart` |
+| HTTP API（远程） | `welink server run --host 0.0.0.0 --token <secret>` |
+| 实时监听会话变化 | `welink watch` |
+| 实时监听（忽略隐藏配置） | `welink watch --show-hidden` |
+| 实时监听（轮询） | `welink watch --poll --poll-ms 3000` |
+| 实时监听（文件事件模式） | `welink watch --fsnotify` |
+| 前置条件检查 | `welink doctor` |
+| 前置条件检查 + 修复建议 | `welink doctor --fix` |
 
 ## 前置条件
 
@@ -79,7 +79,7 @@ WeChat 数据库是加密的，查询前必须先有密钥。**需要 SIP 禁用
 
 ```bash
 # LLDB hook 提取密钥 — 会重启 WeChat，需要 LLDB + python3，通常不需要 sudo
-wx-cli key extract --timeout 120
+welink key extract --timeout 120
 ```
 
 `key extract` 拿到的是完整数据库密钥，**覆盖所有数据库**。后续多数查询可直接读取加密数据库，无需先执行 `decrypt`。
@@ -88,20 +88,20 @@ wx-cli key extract --timeout 120
 
 ```bash
 # 查看已存密钥（`raw=yes` 表示已保存完整数据库密钥）
-wx-cli key list
+welink key list
 
 # 有完整数据库密钥时：query/sessions/search/contacts/server run/watch 可直接读取加密数据库，无需先 decrypt
 
 # 如需明文导出
-wx-cli decrypt
-wx-cli decrypt --incremental
+welink decrypt
+welink decrypt --incremental
 ```
 
 手动设置密钥：
 
 ```bash
-wx-cli key set <account_id> 0123456789abcdef...       # 数据库密钥（32 字节 hex）
-wx-cli key set-image <account_id> abcdefghijklmnop     # 图片 AES 密钥（V2 格式）
+welink key set <account_id> 0123456789abcdef...       # 数据库密钥（32 字节 hex）
+welink key set-image <account_id> abcdefghijklmnop     # 图片 AES 密钥（V2 格式）
 ```
 
 **密钥类型说明：**
@@ -114,7 +114,7 @@ wx-cli key set-image <account_id> abcdefghijklmnop     # 图片 AES 密钥（V2 
 ### 1. 查看最近聊天
 
 ```bash
-wx-cli sessions --limit 10
+welink sessions --limit 10
 # 返回按时间倒序的会话列表，含联系人显示名和最后一条消息摘要
 ```
 
@@ -122,18 +122,18 @@ wx-cli sessions --limit 10
 
 ```bash
 # 先搜联系人（支持昵称、备注、wxid、微信号、手机号等模糊匹配）
-wx-cli contacts --search 张三
+welink contacts --search 张三
 
 # 用搜到的名字或 wxid 查消息
-wx-cli query 张三 --limit 20
+welink query 张三 --limit 20
 
 # 用 JSON 获取结构化数据
-wx-cli query 张三 --format json --limit 50
+welink query 张三 --format json --limit 50
 ```
 
 ### 2a. 联系人隐藏规则
 
-配置文件：`~/Library/Application Support/wx-cli/config/settings.toml`
+配置文件：`~/Library/Application Support/welink/config/settings.toml`
 
 ```toml
 [accounts."<account_id>"]
@@ -148,7 +148,7 @@ ignore_tags = ["同事"]
 ### 3. 全局搜索关键词
 
 ```bash
-wx-cli search 周末 --limit 20
+welink search 周末 --limit 20
 # 优先查询 WeChat 自带的全文索引库，搜索通常在亚秒级完成
 ```
 
@@ -160,16 +160,16 @@ wx-cli search 周末 --limit 20
 ### 4. 按条件过滤消息
 
 ```bash
-wx-cli query 张三 --type text           # 按类型：text/image/voice/video/emoji/app/system/revoke
-wx-cli query 张三 --since 1772600000 --until 1772700000   # 时间范围（Unix 秒）
+welink query 张三 --type text           # 按类型：text/image/voice/video/emoji/app/system/revoke
+welink query 张三 --since 1772600000 --until 1772700000   # 时间范围（Unix 秒）
 ```
 
 ### 4b. 锚点上下文查询
 
 ```bash
-wx-cli query 张三 --around-sort-seq 1773421188000 --context 10    # 按 sort_seq 定位前后 10 条
-wx-cli query 张三 --around-server-id 5455993825313690274 --context 10  # 按 server_id 定位
-wx-cli query 张三 --after-sort-seq 1773421188000 --limit 20       # 增量拉取新消息
+welink query 张三 --around-sort-seq 1773421188000 --context 10    # 按 sort_seq 定位前后 10 条
+welink query 张三 --around-server-id 5455993825313690274 --context 10  # 按 server_id 定位
+welink query 张三 --after-sort-seq 1773421188000 --limit 20       # 增量拉取新消息
 ```
 
 **行为规则：**
@@ -181,17 +181,17 @@ wx-cli query 张三 --after-sort-seq 1773421188000 --limit 20       # 增量拉�
 ### 5. 群聊查询
 
 ```bash
-wx-cli query 18819405230@chatroom --limit 10   # 群聊 ID
-wx-cli query 周末爬山群                          # 或群名模糊匹配
+welink query 18819405230@chatroom --limit 10   # 群聊 ID
+welink query 周末爬山群                          # 或群名模糊匹配
 ```
 
 ### 6. 导出会话
 
 ```bash
-wx-cli export 张三 -o /tmp/export/ --all                        # TXT 格式，全部消息
-wx-cli export 张三 -o /tmp/export/ --all --format json           # JSON 格式
-wx-cli export 张三 -o /tmp/export/ --all --no-media              # 跳过媒体文件
-wx-cli export 张三 -o /tmp/export/ --all --show-emoji            # 显示表情细节
+welink export 张三 -o /tmp/export/ --all                        # TXT 格式，全部消息
+welink export 张三 -o /tmp/export/ --all --format json           # JSON 格式
+welink export 张三 -o /tmp/export/ --all --no-media              # 跳过媒体文件
+welink export 张三 -o /tmp/export/ --all --show-emoji            # 显示表情细节
 ```
 
 **排序默认 `asc`**（时间正序），与 `query` 默认 `desc` 相反。
@@ -200,43 +200,43 @@ wx-cli export 张三 -o /tmp/export/ --all --show-emoji            # 显示表�
 
 ```bash
 # 推荐：-d 自动推导 V2 密钥
-wx-cli decode-image input.dat -d <account_data_dir> -o output.png
+welink decode-image input.dat -d <account_data_dir> -o output.png
 
 # 批量目录
-wx-cli decode-image /path/to/dat_dir/ -d <account_data_dir> -o /tmp/output/
+welink decode-image /path/to/dat_dir/ -d <account_data_dir> -o /tmp/output/
 
 # 直接传入 V2 AES key
-wx-cli media decrypt-dat input.dat --v2-key abcdefghijklmnop -o output.png
+welink media decrypt-dat input.dat --v2-key abcdefghijklmnop -o output.png
 ```
 
 ### 8. 语音提取
 
 ```bash
-wx-cli media extract-voice --media-dir <dir> <svr_id> -o voice.mp3    # 默认 MP3（需 ffmpeg）
-wx-cli media extract-voice --media-dir <dir> <svr_id> --raw -o voice.silk  # 原始 SILK
+welink media extract-voice --media-dir <dir> <svr_id> -o voice.mp3    # 默认 MP3（需 ffmpeg）
+welink media extract-voice --media-dir <dir> <svr_id> --raw -o voice.silk  # 原始 SILK
 ```
 
 ### 8b. Hardlink 路径查询
 
 ```bash
-wx-cli media resolve-path --db /path/to/hardlink.db <md5_key>                    # 图片
-wx-cli media resolve-path --db /path/to/hardlink.db --media-type video <key>     # 视频
-wx-cli media resolve-path --db /path/to/hardlink.db --media-type file <key>      # 文件
+welink media resolve-path --db /path/to/hardlink.db <md5_key>                    # 图片
+welink media resolve-path --db /path/to/hardlink.db --media-type video <key>     # 视频
+welink media resolve-path --db /path/to/hardlink.db --media-type file <key>      # 文件
 ```
 
 ### 9. 视频号视频解密
 
 ```bash
-wx-cli media decrypt-video encrypted.bin --seed 2105122989 -o video.mp4      # 十进制 seed
-wx-cli media decrypt-video encrypted.bin --seed 0x7d844e8d -o video.mp4      # 十六进制 seed
+welink media decrypt-video encrypted.bin --seed 2105122989 -o video.mp4      # 十进制 seed
+welink media decrypt-video encrypted.bin --seed 0x7d844e8d -o video.mp4      # 十六进制 seed
 ```
 
 ### 10. HTTP API 服务
 
 ```bash
-wx-cli server run                                          # 本地启动（默认 127.0.0.1:9100）
-wx-cli server run --host 0.0.0.0 --token mysecret          # 远程访问（必须设 token）
-wx-cli server status / stop / restart                      # 管理服务
+welink server run                                          # 本地启动（默认 127.0.0.1:9100）
+welink server run --host 0.0.0.0 --token mysecret          # 远程访问（必须设 token）
+welink server status / stop / restart                      # 管理服务
 ```
 
 ### 10a. CLI 自动复用已运行的 server
@@ -272,17 +272,17 @@ wx-cli server status / stop / restart                      # 管理服务
 ### 11. 实时监听
 
 ```bash
-wx-cli watch                          # 默认启动
-wx-cli watch --poll --poll-ms 5000    # 自定义轮询间隔
-wx-cli watch --format json            # JSON 格式（每行一个 JSON 对象）
-wx-cli watch --show-hidden            # 忽略隐藏配置
+welink watch                          # 默认启动
+welink watch --poll --poll-ms 5000    # 自定义轮询间隔
+welink watch --format json            # JSON 格式（每行一个 JSON 对象）
+welink watch --show-hidden            # 忽略隐藏配置
 ```
 
 ### 12. 前置条件检查
 
 ```bash
-wx-cli doctor           # 列出各项检查结果（SIP、DevToolsSecurity、_developer、lldb、python3）
-wx-cli doctor --fix      # 对 FAIL 项输出修复命令
+welink doctor           # 列出各项检查结果（SIP、DevToolsSecurity、_developer、lldb、python3）
+welink doctor --fix      # 对 FAIL 项输出修复命令
 ```
 
 ## 错误自动恢复
@@ -290,15 +290,15 @@ wx-cli doctor --fix      # 对 FAIL 项输出修复命令
 **`error: no key for account <account_id>`**
 
 ```bash
-wx-cli status                           # 1. 确认 WeChat 状态
-wx-cli key extract --timeout 120        # 2. 提取密钥
-wx-cli key list                         # 3. 验证密钥
-wx-cli sessions                         # 4. 重试查询
+welink status                           # 1. 确认 WeChat 状态
+welink key extract --timeout 120        # 2. 提取密钥
+welink key list                         # 3. 验证密钥
+welink sessions                         # 4. 重试查询
 ```
 
 **`task_for_pid failed (kern_return=5)`** — SIP 启用，需在 Recovery Mode 执行 `csrutil disable`。
 
-**`warning: ffmpeg not found`** — 安装 ffmpeg：`brew install ffmpeg`，或 `FFMPEG_PATH=/path/to/ffmpeg wx-cli ...`
+**`warning: ffmpeg not found`** — 安装 ffmpeg：`brew install ffmpeg`，或 `FFMPEG_PATH=/path/to/ffmpeg welink ...`
 
 ## JSON 输出结构
 
@@ -329,17 +329,17 @@ wx-cli sessions                         # 4. 重试查询
 **JSON 编程使用：** JSON 走 stdout，诊断信息走 stderr。分离采集才能正确解析：
 
 ```bash
-OUTPUT=$(wx-cli query 张三 --format json --limit 5)
+OUTPUT=$(welink query 张三 --format json --limit 5)
 echo "$OUTPUT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d['items']))"
 ```
 
 ## 分页与排序
 
 ```bash
-wx-cli query 张三 --format json --limit 10 --offset 0    # 第一页
-wx-cli query 张三 --format json --limit 10 --offset 10   # 第二页
-wx-cli query 张三 --order asc                             # 时间正序
-wx-cli query 张三 --all                                   # 获取全部消息（上限 20,000）
+welink query 张三 --format json --limit 10 --offset 0    # 第一页
+welink query 张三 --format json --limit 10 --offset 10   # 第二页
+welink query 张三 --order asc                             # 时间正序
+welink query 张三 --all                                   # 获取全部消息（上限 20,000）
 ```
 
 ## 消息类型标签（type=49 结构化解析）
@@ -362,13 +362,13 @@ JSON `content` 字段为 tagged union：外层 key 是变体名，值是结构�
 
 | 类别 | 路径（macOS） | 用途 |
 |------|---------------|------|
-| Config | `~/Library/Application Support/wx-cli/config/` | 密钥、设置 |
-| Cache | `~/Library/Caches/wx-cli/` | 解密后数据库 |
-| State | `~/Library/Application Support/wx-cli/state/` | 服务运行时 |
-| Logs | `~/Library/Logs/wx-cli/` | 服务日志 |
-| Temp | `$TMPDIR/wx-cli/` | 密钥提取临时文件 |
+| Config | `~/Library/Application Support/welink/config/` | 密钥、设置 |
+| Cache | `~/Library/Caches/welink/` | 解密后数据库 |
+| State | `~/Library/Application Support/welink/state/` | 服务运行时 |
+| Logs | `~/Library/Logs/welink/` | 服务日志 |
+| Temp | `$TMPDIR/welink/` | 密钥提取临时文件 |
 
-使用 `wx-cli paths` 查看所有路径。
+使用 `welink paths` 查看所有路径。
 
 ## 注意事项
 
@@ -386,12 +386,12 @@ JSON `content` 字段为 tagged union：外层 key 是变体名，值是结构�
 
 ```bash
 # 1. 检查 stats.skipped
-wx-cli query <contact> --all --format json 2>/dev/null | \
+welink query <contact> --all --format json 2>/dev/null | \
   python3 -c "import json,sys; d=json.load(sys.stdin); print(f'items={len(d[\"items\"])}, skipped={d[\"stats\"][\"skipped\"]}')"
 
 # 2. skipped > 0 → 重新解密
-wx-cli decrypt
+welink decrypt
 
 # 3. items=0 且 skipped=0 → 检查联系人
-wx-cli contacts --search <name> --format json
+welink contacts --search <name> --format json
 ```

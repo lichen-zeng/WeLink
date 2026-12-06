@@ -60,7 +60,7 @@ pub async fn cmd_server_run(args: ServerRunArgs) -> Result<(), Box<dyn std::erro
                 Ok(())
             }
             _ => Err(
-                "managed server worker is still running but unhealthy; use `wx-cli server stop` or `wx-cli server restart`"
+                "managed server worker is still running but unhealthy; use `welink server stop` or `welink server restart`"
                     .into(),
             ),
         };
@@ -123,7 +123,7 @@ pub async fn cmd_server_stop(args: ServerStopArgs) -> Result<(), Box<dyn std::er
 pub async fn cmd_server_restart(args: ServerRestartArgs) -> Result<(), Box<dyn std::error::Error>> {
     let ap = resolve_app_paths(args.runtime_root.clone())?;
     let config = load_launch_config(&ap)?
-        .ok_or("no persisted server launch configuration found; run `wx-cli server run` first")?;
+        .ok_or("no persisted server launch configuration found; run `welink server run` first")?;
 
     let stop_args = ServerStopArgs {
         runtime_root: args.runtime_root.clone(),

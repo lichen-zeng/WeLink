@@ -234,7 +234,7 @@ mod tests {
         // Register the MMFtsTokenizer
         // We need to call register_mm_fts_tokenizer from wx_context, but since
         // wx-db doesn't depend on wx-context, we use the unicode61 tokenizer
-        // for unit tests here. The integration test in wx-cli uses the real tokenizer.
+        // for unit tests here. The integration test in welink uses the real tokenizer.
         // Use real column names matching message_fts.db schema
         conn.execute_batch(
             "CREATE VIRTUAL TABLE message_fts_v4_0 USING fts5(acontent, message_local_id UNINDEXED, sort_seq UNINDEXED, local_type UNINDEXED, session_id UNINDEXED, sender_id UNINDEXED, create_time UNINDEXED, tokenize='unicode61');

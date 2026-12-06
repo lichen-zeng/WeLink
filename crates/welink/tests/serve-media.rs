@@ -22,7 +22,7 @@ const HIDDEN_SENDER: &str = "wxid_spam";
 static SERVER_START_LOCK: Mutex<()> = Mutex::new(());
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_wx-cli")
+    env!("CARGO_BIN_EXE_welink")
 }
 
 struct TestServer {
@@ -371,7 +371,7 @@ fn spawn_test_server_with_setup(envs: &[(&str, &str)], hidden_contacts: &[&str])
     for (key, value) in envs {
         command.env(key, value);
     }
-    let mut child = command.spawn().expect("spawn wx-cli server worker");
+    let mut child = command.spawn().expect("spawn welink server worker");
 
     wait_for_server(port, &mut child);
 

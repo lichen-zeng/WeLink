@@ -536,7 +536,7 @@ fn write_json(
         export_info: ExportInfo {
             version: "1",
             exported_at: chrono::Local::now().to_rfc3339(),
-            generator: format!("wx-cli {}", env!("CARGO_PKG_VERSION")),
+            generator: format!("welink {}", env!("CARGO_PKG_VERSION")),
         },
         conversation: ConversationMeta {
             talker: talker.to_string(),

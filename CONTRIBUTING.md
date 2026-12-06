@@ -6,8 +6,8 @@ Contributions are welcome! Here's how to get started.
 
 ```bash
 # Clone the repo
-git clone https://github.com/pandorafuture/wx-cli.git
-cd wx-cli
+git clone https://github.com/lichen-zeng/welink.git
+cd welink
 
 # Build
 cargo build
@@ -29,9 +29,9 @@ cargo clippy -- -D warnings
 
 ## Bug Reports
 
-Open an [issue](https://github.com/pandorafuture/wx-cli/issues) with:
+Open an [issue](https://github.com/lichen-zeng/welink/issues) with:
 
-- wx-cli version (`wx-cli --version`)
+- welink version (`welink --version`)
 - macOS version
 - WeChat version
 - Steps to reproduce

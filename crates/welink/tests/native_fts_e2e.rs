@@ -4,9 +4,9 @@
 ///   tokenizer registration (wx_context) →
 ///   FTS5 MATCH query (rusqlite) →
 ///   search_message_fts (wx_db) →
-///   result enrichment (wx_cli::schema)
+///   result enrichment (welink::schema)
 ///
-/// This test lives in wx-cli (which depends on all three lower crates)
+/// This test lives in welink (which depends on all three lower crates)
 /// to avoid introducing a circular dependency between wx-db and wx-context.
 use rusqlite::Connection;
 use wx_context::register_mm_fts_tokenizer;

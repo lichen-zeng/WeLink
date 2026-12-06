@@ -321,7 +321,7 @@ fn voice_extract_requires_ffmpeg_message(svr_id: &str) -> String {
 
 fn voice_extract_audio_feature_message(svr_id: &str) -> String {
     format!(
-        "voice extraction for svr_id={svr_id} requires audio transcoding support; rebuild wx-cli with the 'audio' feature, or rerun with --raw"
+        "voice extraction for svr_id={svr_id} requires audio transcoding support; rebuild welink with the 'audio' feature, or rerun with --raw"
     )
 }
 

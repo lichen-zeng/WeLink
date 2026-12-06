@@ -14,10 +14,10 @@ impl PlatformBaseDirs {
         #[cfg(target_os = "macos")]
         {
             Ok(Self {
-                config_root: home.join("Library/Application Support/wx-cli/config"),
-                cache_root: home.join("Library/Caches/wx-cli"),
-                state_root: home.join("Library/Application Support/wx-cli/state"),
-                logs_root: home.join("Library/Logs/wx-cli"),
+                config_root: home.join("Library/Application Support/welink/config"),
+                cache_root: home.join("Library/Caches/welink"),
+                state_root: home.join("Library/Application Support/welink/state"),
+                logs_root: home.join("Library/Logs/welink"),
             })
         }
 
@@ -25,13 +25,13 @@ impl PlatformBaseDirs {
         {
             let config_root = dirs::config_dir()
                 .ok_or(PathsError::NoConfig)?
-                .join("wx-cli");
-            let cache_root = dirs::cache_dir().ok_or(PathsError::NoCache)?.join("wx-cli");
+                .join("welink");
+            let cache_root = dirs::cache_dir().ok_or(PathsError::NoCache)?.join("welink");
             let state_root = dirs::state_dir()
                 .or_else(dirs::data_local_dir)
                 .or_else(dirs::data_dir)
                 .ok_or(PathsError::NoState)?
-                .join("wx-cli");
+                .join("welink");
             let logs_root = state_root.join("logs");
             Ok(Self {
                 config_root,
@@ -45,12 +45,12 @@ impl PlatformBaseDirs {
         {
             let config_root = dirs::config_dir()
                 .ok_or(PathsError::NoConfig)?
-                .join("wx-cli");
-            let cache_root = dirs::cache_dir().ok_or(PathsError::NoCache)?.join("wx-cli");
+                .join("welink");
+            let cache_root = dirs::cache_dir().ok_or(PathsError::NoCache)?.join("welink");
             let local_data = dirs::data_local_dir()
                 .or_else(dirs::data_dir)
                 .ok_or(PathsError::NoState)?
-                .join("wx-cli");
+                .join("welink");
             let state_root = local_data.join("state");
             let logs_root = local_data.join("logs");
             Ok(Self {
@@ -66,13 +66,13 @@ impl PlatformBaseDirs {
             // Fallback: use XDG-like conventions
             let config_root = dirs::config_dir()
                 .ok_or(PathsError::NoConfig)?
-                .join("wx-cli");
-            let cache_root = dirs::cache_dir().ok_or(PathsError::NoCache)?.join("wx-cli");
+                .join("welink");
+            let cache_root = dirs::cache_dir().ok_or(PathsError::NoCache)?.join("welink");
             let state_root = dirs::state_dir()
                 .or_else(dirs::data_local_dir)
                 .or_else(dirs::data_dir)
                 .ok_or(PathsError::NoState)?
-                .join("wx-cli");
+                .join("welink");
             let logs_root = state_root.join("logs");
             Ok(Self {
                 config_root,

@@ -13,7 +13,7 @@ const TALKER: &str = "wxid_alice";
 const MSG_TABLE: &str = "Msg_29a6db07e8bbdb53f5d54cc3c309f3f1";
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_wx-cli")
+    env!("CARGO_BIN_EXE_welink")
 }
 
 #[test]

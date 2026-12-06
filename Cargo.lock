@@ -2758,6 +2758,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "welink"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "clap 4.6.1",
+ "futures-util",
+ "hex",
+ "libc",
+ "lru",
+ "rayon",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "silk-rs",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml",
+ "tower",
+ "tower-http",
+ "tracing-subscriber",
+ "ureq",
+ "url",
+ "vergen-gitcl",
+ "wx-context",
+ "wx-db",
+ "wx-decrypt",
+ "wx-keychain",
+ "wx-media",
+ "wx-monitor",
+ "wx-paths",
+]
+
+[[package]]
 name = "which"
 version = "4.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3131,44 +3167,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 
 [[package]]
-name = "wx-cli"
-version = "0.7.4"
-dependencies = [
- "axum",
- "chrono",
- "clap 4.6.1",
- "futures-util",
- "hex",
- "libc",
- "lru",
- "rayon",
- "rusqlite",
- "serde",
- "serde_json",
- "silk-rs",
- "tempfile",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "toml",
- "tower",
- "tower-http",
- "tracing-subscriber",
- "ureq",
- "url",
- "vergen-gitcl",
- "wx-context",
- "wx-db",
- "wx-decrypt",
- "wx-keychain",
- "wx-media",
- "wx-monitor",
- "wx-paths",
-]
-
-[[package]]
 name = "wx-context"
-version = "0.7.4"
+version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
@@ -3192,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "wx-db"
-version = "0.7.4"
+version = "0.1.0"
 dependencies = [
  "hex",
  "insta",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "wx-decrypt"
-version = "0.7.4"
+version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "wx-keychain"
-version = "0.7.4"
+version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
@@ -3244,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "wx-media"
-version = "0.7.4"
+version = "0.1.0"
 dependencies = [
  "aes",
  "base64",
@@ -3262,7 +3262,7 @@ dependencies = [
 
 [[package]]
 name = "wx-monitor"
-version = "0.7.4"
+version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
@@ -3283,7 +3283,7 @@ dependencies = [
 
 [[package]]
 name = "wx-paths"
-version = "0.7.4"
+version = "0.1.0"
 dependencies = [
  "dirs",
  "libc",

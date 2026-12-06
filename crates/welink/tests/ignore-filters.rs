@@ -24,7 +24,7 @@ const TABLE_BOB: &str = "Msg_8a7b11f2fd24e19a60664a5fe5d56342";
 const TABLE_GROUP: &str = "Msg_adcd19623ae4b1f076f9731d6c37b266";
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_wx-cli")
+    env!("CARGO_BIN_EXE_welink")
 }
 
 #[test]
@@ -564,7 +564,7 @@ fn run_json(home: &Path, args: &[&str]) -> Value {
         .args(args)
         .env("HOME", home)
         .output()
-        .expect("run wx-cli");
+        .expect("run welink");
     assert!(
         output.status.success(),
         "command failed: {:?}\nstdout={}\nstderr={}",
@@ -580,7 +580,7 @@ fn run_failure(home: &Path, args: &[&str]) -> String {
         .args(args)
         .env("HOME", home)
         .output()
-        .expect("run failing wx-cli command");
+        .expect("run failing welink command");
     assert!(
         !output.status.success(),
         "command unexpectedly succeeded: {:?}\nstdout={}\nstderr={}",
