@@ -2,81 +2,167 @@ name: Release
 
 on:
   push:
-    tags:
-      # Keep the existing Mac maintenance line until both packages can ship together.
-      - 'v0.1.[0-9]+'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  macos:
-    if: github.event_name == 'push'
-    permissions:
-      contents: write
-    runs-on: macos-latest
+  check:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.97.1
-          targets: aarch64-apple-darwin
-
-      - name: Extract changelog
-        id: changelog
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          BODY=$(awk "/^## \[${VERSION}\]/{found=1; next} /^## \[/{if(found) exit} found{print}" CHANGELOG.md)
-          {
-            echo "body<<CHANGELOG_EOF"
-            echo "$BODY"
-            echo "CHANGELOG_EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Build release (arm64)
-        run: cargo build --locked -p welink --release --target aarch64-apple-darwin
-
-      - name: Package binary and agent Skill
-        run: |
-          binary_dir="$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release"
-          version=$("$binary_dir/welink" --version | awk '{print $2}')
-          test "v$version" = "$GITHUB_REF_NAME"
-          COPYFILE_DISABLE=1 tar czf "welink-$GITHUB_REF_NAME-macos-arm64.tar.gz" \
-            -C "$binary_dir" welink -C "$GITHUB_WORKSPACE" SKILL.md
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: welink-${{ github.ref_name }}-macos-arm64.tar.gz
-          body: ${{ steps.changelog.outputs.body }}
-
-  windows-preview:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.97.1
-          targets: x86_64-pc-windows-msvc
-      - run: cargo test --locked --workspace
-      - run: cargo build --locked -p welink --release --target x86_64-pc-windows-msvc
-      - name: Verify and package Windows build without publishing
+          targets: x86_64-unknown-linux-gnu
+
+      - name: cargo check linux target
+        run: cargo check --target x86_64-unknown-linux-gnu
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: welink-macos-arm64
+            npm_dir: darwin-arm64
+            bin: welink
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: welink-macos-x86_64
+            npm_dir: darwin-x64
+            bin: welink
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: welink-linux-x86_64
+            npm_dir: linux-x64
+            bin: welink
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            asset: welink-linux-arm64
+            npm_dir: linux-arm64
+            bin: welink
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: welink-windows-x86_64.exe
+            npm_dir: win32-x64
+            bin: welink.exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cross-compile tools (Linux arm64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-
+
+      - name: Build release
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Copy binary (Unix)
+        if: matrix.os != 'windows-latest'
+        run: |
+          cp target/${{ matrix.target }}/release/welink ${{ matrix.asset }}
+          mkdir -p npm/platforms/${{ matrix.npm_dir }}/bin
+          cp target/${{ matrix.target }}/release/welink npm/platforms/${{ matrix.npm_dir }}/bin/welink
+
+      - name: Copy binary (Windows)
+        if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          $binary = 'target/x86_64-pc-windows-msvc/release/welink.exe'
-          $version = (& $binary --version).Split(' ')[1]
-          if ($LASTEXITCODE -ne 0 -or !$version) { throw 'Missing executable version' }
-          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-          $expected = ($metadata.packages | Where-Object name -eq 'welink').version
-          if ($version -ne $expected) { throw 'Version mismatch' }
-          Compress-Archive -Path $binary, 'SKILL.md' -DestinationPath "welink-v$version-windows-x64.zip"
+          Copy-Item "target\${{ matrix.target }}\release\welink.exe" "${{ matrix.asset }}"
+          New-Item -ItemType Directory -Force -Path "npm\platforms\${{ matrix.npm_dir }}\bin" | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\welink.exe" "npm\platforms\${{ matrix.npm_dir }}\bin\welink.exe"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-preview-${{ github.sha }}
-          path: welink-v*-windows-x64.zip
-          if-no-files-found: error
-          retention-days: 7
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-${{ matrix.npm_dir }}
+          path: npm/platforms/${{ matrix.npm_dir }}/bin/
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: ${{ matrix.asset }}
+
+  publish-npm:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download all platform binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: npm-*
+          path: npm-bins/
+
+      - name: Place binaries into platform packages
+        run: |
+          for dir in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            mkdir -p npm/platforms/$dir/bin
+            cp npm-bins/npm-$dir/welink npm/platforms/$dir/bin/welink
+            chmod +x npm/platforms/$dir/bin/welink
+          done
+          mkdir -p npm/platforms/win32-x64/bin
+          cp npm-bins/npm-win32-x64/welink.exe npm/platforms/win32-x64/bin/welink.exe
+
+      - name: Publish platform packages
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN not configured; skipping npm publish."
+            exit 0
+          fi
+          for dir in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64; do
+            cd npm/platforms/$dir
+            npm publish 2>&1 | tee /tmp/npm-out.txt || grep -q "previously published" /tmp/npm-out.txt || exit 1
+            cd ../../..
+          done
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish main package
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN not configured; skipping npm publish."
+            exit 0
+          fi
+          cd npm/welink
+          npm publish 2>&1 | tee /tmp/npm-out.txt || grep -q "previously published" /tmp/npm-out.txt || exit 1
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

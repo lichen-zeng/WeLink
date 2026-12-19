@@ -1,12 +1,34 @@
-# 微令 · WeLink 开发约定
+# 微令 · WeLink Agent Rules
 
-WeLink 让用户和 Agent 在本机查询、搜索、导出和订阅自己的微信数据。两个系统共用 CLI、JSON、HTTP 和 SSE 契约。当前正式支持 Apple Silicon Mac，Windows x64 处于开发期。不要把单个模块测试通过写成整个平台已可用。
+## 每次改完代码后必须做的事
 
-## 开始工作
+1. **`cargo check`** — 改任何 `.rs` 文件后立刻运行，不通过不提交
+2. **改了跨平台代码时加运行跨平台 check：**
+   ```bash
+   cargo check --target x86_64-unknown-linux-gnu
+   cargo check --target x86_64-pc-windows-msvc
+   ```
+3. **改了 `Cargo.toml` 版本号时：** `cargo update --workspace`
 
-- 先读 [开发流程](docs/development.md) 和对应的 [macOS](docs/macos.md) 或 [Windows](docs/windows.md) 说明。用 `git status -sb` 检查用户改动和当前分支。
-- `main` 是产品稳定分支。两个平级开发分支为 `macos`、`windows`。新功能从对应平台分支开始，跨平台改动需核对另一端的兼容性。保留用户工作，避免强推或重写公共历史。
-- 共用代码只维护一份。按职责在现有 crate 内用条件编译隔离系统接口，参考 `crates/wx-paths/src/platform.rs`。保持命令、字段名、分页、隐藏规则和错误语义兼容。
-- 保留现有密钥获取代码及 README、SKILL 中有关获取密钥和系统安全设置的段落。不要降低系统防护。不要提交或上传聊天数据、账号、凭据、配置、缓存或带有私人内容的日志。
-- 测试优先用合成数据和临时目录。使用项目 target 下的程序，日常开发不覆盖已安装的程序或 Skill，不重启用户服务、不修改真实微信数据。
-- 记录实际运行的检查和未验证项。通用行为变更要有回归测试。发布由维护者明确发起，日常同步不打标签、不创建 Release。
+## 禁止行为
+
+- 不能在 `cargo check` 失败的情况下 commit
+- 不能只在 macOS 本地 check 就认为跨平台没问题
+- 不能改完 `Cargo.toml` 不更新 `Cargo.lock` 就打 tag
+
+## 常见陷阱
+
+| 陷阱 | 正确做法 |
+|------|----------|
+| `libc::__error()` 在 `#[cfg(unix)]` 里 | 用 `std::io::Error::last_os_error()` |
+| 把通用 dep 放到 `[target.cfg(windows).dependencies]` 后面 | TOML section 是贪婪的，通用 dep 必须在 target section 之前 |
+| 改版本号忘更新 Cargo.lock | `cargo update --workspace` |
+| Windows 代码用 trait method 忘 import trait | `use std::os::windows::process::CommandExt` 等 |
+| `#[cfg(windows)]` 里引用了未定义的函数 | 跨平台 check 会发现 |
+
+## Push 规则
+
+- remote 名称：`origin` → `git@github.com:lichen-zeng/welink.git`（SSH）
+- 不要使用已 DMCA 的 `jackwener/wx-cli`
+- 每次 commit 后立刻 push（默认分支 `main`）
+- 打 tag 用 `git tag vX.Y.Z && git push origin vX.Y.Z`

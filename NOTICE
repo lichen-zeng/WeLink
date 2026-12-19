@@ -1,0 +1,27 @@
+微令 · WeLink
+https://github.com/lichen-zeng/welink
+
+This project (v0.2.0-dev.1) is based on upstream wx-cli-again:
+  Repository: https://github.com/jackwener/wx-cli-again
+  Version:    v0.6.4
+  Commit:     8999a6d624404c6870294446a31f3a44f991d23c
+  License:    Apache License, Version 2.0 (see LICENSE)
+
+Original copyright and license terms remain with their respective upstream
+authors and contributors under the Apache License, Version 2.0. Rebranding
+to WeLink does not transfer copyright of the upstream source code.
+
+Modifications in WeLink v0.2.0-dev.1 (branding-only):
+- Renamed product, Cargo package, binary, and Agent Skill to WeLink / welink
+  (version 0.2.0-dev.1; Windows binary: welink.exe).
+- Updated user configuration namespace from ~/.wx-cli to ~/.welink.
+- Updated daemon process/named-pipe identifiers and environment variables
+  (welink-daemon, WELINK_DAEMON_MODE, WELINK_CLI_BINARY).
+- Updated repository references, release workflow asset names, install scripts,
+  and npm package metadata to lichen-zeng/welink and @lichen-zeng/welink
+  (not yet published).
+- Updated user-facing CLI titles, help text, and ordinary status/error messages
+  to use welink.
+- Preserved WeChat native data identifiers, command flags, query semantics,
+  JSON output contracts, decryption/scanner implementation, and historical
+  attribution.

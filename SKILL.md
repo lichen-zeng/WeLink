@@ -1,403 +1,372 @@
 ---
 name: welink
-description: Use when the user asks about their WeChat messages, contacts, conversations, chat history, or needs to decrypt/search WeChat data. Provides structured CLI commands for querying encrypted WeChat macOS databases.
+description: "微令 · WeLink — 从本地微信数据库查询聊天记录、联系人、会话、收藏等。用户提到微信聊天记录、联系人、消息历史、群成员、收藏内容时，使用此 skill 安装并调用 welink。"
 ---
 
-# welink — WeChat 数据查询工具
+# 微令 · WeLink
 
-## Overview
+## Triggers
 
-`welink` 解密并查询 WeChat macOS 加密数据库。零参数即可运行——自动检测账号、密钥和数据目录。
+- 查微信聊天记录
+- 微信消息历史
+- 微信联系人
+- 微信群成员
+- 微信群昵称 / 群名片
+- 微信收藏
+- wechat history / messages / contacts
+- welink
+- 帮我看看微信里
+- 搜索微信消息
 
-**核心原则：** 用 `--format json` 获取结构化数据供分析；用默认 text 格式展示给用户。
+## Prerequisites
 
-## When to Use
+- macOS（Apple Silicon / Intel）、Linux 或 Windows
+- 微信桌面版 4.x 已安装并**登录**
+- Node.js >= 14（npm 安装）或 curl / 源码构建
+- 首次 `wx init` 需要提升权限（macOS/Linux: `sudo`；Windows: 管理员）
 
-- 用户问"最近跟谁聊了什么"、"某人发过什么消息"
-- 用户要搜索聊天记录中的关键词
-- 用户要查看联系人信息
-- 用户要解密数据库或图片
-- 用户提到 WeChat / 微信相关数据需求
+### macOS 新用户注意（常见误区）
 
-## Quick Reference
+- **不需要关闭 SIP**
+- **不需要**预先 `codesign` / ad-hoc 重签 WeChat（默认路径不改 WeChat.app）
+- **需要**本机 **GUI Terminal**（Terminal.app / iTerm 等），不要用 SSH 做首次 init
+- 系统若弹出「开发者工具」权限，请允许；也可到「系统设置 → 隐私与安全性 → 开发者工具」勾选终端
 
-| 需求 | 命令 |
-|------|------|
-| 当前状态 | `welink status` |
-| **密钥提取（推荐）** | `welink key extract` |
-| 手动设置数据库密钥 | `welink key set <account_id> <hex_key>` |
-| 手动设置图片密钥 | `welink key set-image <account_id> <image_key>` |
-| 已存密钥列表 | `welink key list` |
-| 解密数据库 | `welink decrypt` |
-| 增量解密 | `welink decrypt --incremental` |
-| 解密图片（自动推导密钥）| `welink decode-image <路径> -d <data_dir>` |
-| 解密图片（手动 V2 key）| `welink media decrypt-dat <路径> --v2-key <key>` |
-| 解密图片（KeyStore）| `welink decode-image <路径> --account <account_id>` |
-| 提取语音 | `welink media extract-voice --media-dir <dir> <svr_id>` |
-| 提取语音（原始 SILK）| `welink media extract-voice --media-dir <dir> <svr_id> --raw` |
-| 解密视频号视频 | `welink media decrypt-video <文件> --seed <seed>` |
-| 查询 hardlink 路径 | `welink media resolve-path --db <hardlink.db> <key>` |
-| 检查 DB 文件 | `welink info <db_file>` |
-| 版本信息 | `welink --version` |
-| 最近会话列表 | `welink sessions` |
-| 查看系统路径 | `welink paths` |
-| 查看系统路径（JSON） | `welink paths --json` |
-| 忽略隐藏配置查看完整会话列表 | `welink sessions --show-hidden` |
-| 搜索联系人 | `welink contacts --search <关键词>` |
-| 忽略隐藏配置搜索联系人 | `welink contacts --search <关键词> --show-hidden` |
-| 查某人的消息 | `welink query <联系人名/账号ID>` |
-| 忽略隐藏配置查看消息 | `welink query <联系人> --show-hidden` |
-| 定位某条消息上下文 | `welink query <联系人> --around-sort-seq <seq> --context 10` |
-| 按 server_id 定位上下文 | `welink query <联系人> --around-server-id <id> --context 10` |
-| 增量拉取新消息 | `welink query <联系人> --after-sort-seq <seq> --limit 20` |
-| 全局搜索关键词 | `welink search <关键词>` |
-| **导出会话（TXT，默认并行）** | `welink export <联系人> -o <目录> --all` |
-| **导出会话（JSON，默认并行）** | `welink export <联系人> -o <目录> --all --format json` |
-| 忽略隐藏配置导出会话 | `welink export <联系人> -o <目录> --all --show-hidden` |
-| 导出（无媒体） | `welink export <联系人> -o <目录> --all --no-media` |
-| **启动 HTTP API** | `welink server run` |
-| 查看 HTTP 服务状态 | `welink server status` |
-| 停止 HTTP 服务 | `welink server stop` |
-| 重启 HTTP 服务 | `welink server restart` |
-| HTTP API（远程） | `welink server run --host 0.0.0.0 --token <secret>` |
-| 实时监听会话变化 | `welink watch` |
-| 实时监听（忽略隐藏配置） | `welink watch --show-hidden` |
-| 实时监听（轮询） | `welink watch --poll --poll-ms 3000` |
-| 实时监听（文件事件模式） | `welink watch --fsnotify` |
-| 前置条件检查 | `welink doctor` |
-| 前置条件检查 + 修复建议 | `welink doctor --fix` |
+---
 
-## 前置条件
+## 安装
 
-密钥提取**需要 SIP 禁用**，通常不需要 sudo。SIP enabled 时 `task_for_pid` 被内核拒绝（kern_return=5），即使 root 也不行。检查 SIP 状态：`csrutil status`。禁用需在 Recovery Mode 执行 `csrutil disable`。
+源码仓库：[lichen-zeng/welink](https://github.com/lichen-zeng/welink)（当前 **private**）。
 
-## 常用工作流
-
-### 0. 首次使用：提取密钥并解密
-
-WeChat 数据库是加密的，查询前必须先有密钥。**需要 SIP 禁用**（SIP enabled 时 `task_for_pid` 被内核拒绝）：
+### 推荐：源码构建（需仓库读权限 + SSH）
 
 ```bash
-# LLDB hook 提取密钥 — 会重启 WeChat，需要 LLDB + python3，通常不需要 sudo
-welink key extract --timeout 120
+git clone git@github.com:lichen-zeng/welink.git && cd welink
+cargo build --release
+mkdir -p ~/.local/bin && cp target/release/welink ~/.local/bin/welink
+welink --version
 ```
 
-`key extract` 拿到的是完整数据库密钥，**覆盖所有数据库**。后续多数查询可直接读取加密数据库，无需先执行 `decrypt`。
-
-提取后验证：
+升级已有安装：
 
 ```bash
-# 查看已存密钥（`raw=yes` 表示已保存完整数据库密钥）
-welink key list
-
-# 有完整数据库密钥时：query/sessions/search/contacts/server run/watch 可直接读取加密数据库，无需先 decrypt
-
-# 如需明文导出
-welink decrypt
-welink decrypt --incremental
+cd /path/to/welink && git pull && cargo build --release && cp target/release/welink ~/.local/bin/welink
 ```
 
-手动设置密钥：
+### 其他
+
+- 有 `gh` 权限时：`gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink`
+- **不要**依赖公开 npm `@jackwener/wx-cli`（registry 上可能是旧版本）
+- 匿名 curl `install.sh` 在 private 仓库下会 404
+
+---
+
+## 初始化（首次使用，只需一次）
+
+### macOS
+
+1. 打开并登录微信  
+2. 在**本机 GUI Terminal** 执行：
 
 ```bash
-welink key set <account_id> 0123456789abcdef...       # 数据库密钥（32 字节 hex）
-welink key set-image <account_id> abcdefghijklmnop     # 图片 AES 密钥（V2 格式）
+sudo wx init
 ```
 
-**密钥类型说明：**
-
-| 密钥 | 用途 | 提取方式 | 覆盖范围 |
-|------|------|---------|---------|
-| 完整数据库密钥（`raw_key`） | 解密 SQLite 数据库 | `key extract`（LLDB hook） | 所有 DB |
-| Image key（16 bytes） | 解密 V2 格式 .dat 图片 | `decode-image -d <data_dir>` 自动推导 | — |
-
-### 1. 查看最近聊天
+3. 若缺分片密钥（`unknown_shards` / 匹配数过低），加长 LLDB hook，并在等待期间点开相关聊天：
 
 ```bash
-welink sessions --limit 10
-# 返回按时间倒序的会话列表，含联系人显示名和最后一条消息摘要
+sudo wx key extract --hook-seconds 90
 ```
 
-### 2. 查找某人并读消息
+`welink init` 会：检测数据目录 → 内存扫描 + LLDB hook 取 per-DB 密钥 → 写入 `~/.welink/config.json` 与 `all_keys.json`。
+
+**不要**默认执行 `codesign --force --deep --sign - /Applications/WeChat.app`：会打乱 TCC，导致截图/公众号等权限异常。仅 SSH 等无 GUI 场景下 attach 失败时才考虑有副作用的重签。
+
+### Linux
 
 ```bash
-# 先搜联系人（支持昵称、备注、wxid、微信号、手机号等模糊匹配）
-welink contacts --search 张三
-
-# 用搜到的名字或 wxid 查消息
-welink query 张三 --limit 20
-
-# 用 JSON 获取结构化数据
-welink query 张三 --format json --limit 50
+sudo wx init
 ```
 
-### 2a. 联系人隐藏规则
+### Windows（管理员 PowerShell）
 
-配置文件：`~/Library/Application Support/welink/config/settings.toml`
-
-```toml
-[accounts."<account_id>"]
-ignore_contacts = ["wxid_hidden_contact"]
-ignore_tags = ["同事"]
+```powershell
+wx init
 ```
 
-- `query` / `sessions` / `contacts` / `export` / `watch` 支持 `--show-hidden` 忽略隐藏配置
-- `search` 当前**不会自动应用隐藏配置**
-- **隐私优先：** 当输出里出现 `[消息已隐藏]`，除非用户明确要求，agent 不应主动追加 `--show-hidden`
+初始化完成后，后续查询**无需 sudo**，daemon 在首次调用时自动启动；日常查询**不要求微信进程一直运行**。
 
-### 3. 搜索关键词
+预检：
 
 ```bash
-welink search 周末 --limit 20
-# 优先查询 WeChat 自带的全文索引库，搜索通常在亚秒级完成
-welink search 终稿 --talker '123@chatroom' --since 1772600000 --until 1772700000 --limit 5 --format json
+wx doctor --json
+wx key list --json
 ```
 
-**搜索语义：**
-- 原生全文索引对中文按字拆分，英文支持 Porter stemming，多词按 AND 匹配。缺少可用索引时，微令在已解码的消息内容中查找整个关键词，忽略大小写。
-- `--talker` 使用精确会话 ID，可直接取 `contacts` 的 `user_name`、`sessions` 的 `username` 或上一次搜索的 `talker`。`--since` 和 `--until` 均为包含边界的 Unix 秒，可单独使用。分页和总数均按选定范围计算。
-- 回读上下文时，取同一命中项的两个字段，运行 `welink query <talker> --around-sort-seq <sort_seq> --context 3`。原生全文索引的 `server_id` 为 0。同一 `sort_seq` 下可能有多条消息，可用发送者和内容确认原话。
-- 旧服务不支持搜索范围时，CLI 会提示版本差异。本机查询可加 `--no-server`。
-- 原生索引的 `stats.scanned` 为 0。回退扫描时它统计范围内实际扫描的消息行数，空会话也可能为 0。
+缺关键分片时**只**推荐：`sudo wx key extract --hook-seconds 90`（等待期间点开相关聊天）。不要循环 `init --force`。
 
-### 4. 按条件过滤消息
+---
+
+## 命令速查
+
+所有命令默认输出 YAML，更省 token & 易读；`--json` 可切换为 JSON（方便 `jq` 处理等）。
+
+### 会话与消息
 
 ```bash
-welink query 张三 --type text           # 按类型：text/image/voice/video/emoji/app/system/revoke
-welink query 张三 --since 1772600000 --until 1772700000   # 时间范围（Unix 秒）
+# 最近 20 个会话
+welink sessions
+
+# 有未读消息的会话
+welink unread
+
+# 只看真人（私聊 + 群聊）的未读，过滤公众号与折叠入口
+welink unread --filter private,group
+
+# 上次检查后的新消息（增量）
+welink new-messages
+welink new-messages --json          # JSON 输出，适合 agent 解析
+
+# 聊天记录（支持昵称/备注名）
+welink history "张三"
+welink history "张三" -n 2000
+welink history "AI群" --since 2026-04-01 --until 2026-04-15 -n 100
+
+# 全库搜索
+welink search "关键词"
+welink search "关键词" -n 500
+welink search "会议" --in "工作群" --since 2026-01-01
 ```
 
-`--type` 接受主类型名称或数值。查文件时可用 `--type app --format json`，再选 `sub_type == 6` 的记录。未知类型会返回参数错误。
+`history` / `search` / `export` 都支持 `-n` / `--limit` 指定返回条数。默认值只是为了避免一次输出过多，不是硬上限。
 
-### 4b. 锚点上下文查询
+`sessions` / `unread` / `history` / `new-messages` / `stats` 的输出都带 `chat_type` 字段，agent 可据此分流：
 
-```bash
-welink query 张三 --around-sort-seq 1773421188000 --context 10    # 按 sort_seq 定位前后 10 条
-welink query 张三 --around-server-id 5455993825313690274 --context 10  # 按 server_id 定位
-welink query 张三 --after-sort-seq 1773421188000 --limit 20       # 增量拉取新消息
-```
+| 取值 | 含义 | username 特征 |
+|------|------|--------------|
+| `private` | 真人私聊 | `wxid_*` 或自定义短号 |
+| `group` | 群聊 | `*@chatroom` |
+| `official_account` | 公众号 / 订阅号 / 服务号 / 系统通知 | `gh_*`、`biz_*`、`mphelper`、`qqsafe`、`@opencustomerservicemsg` |
+| `folded` | 折叠入口（订阅号折叠、折叠群聊的聚合条目） | `brandsessionholder`、`@placeholder_foldgroup` |
 
-**行为规则：**
-- 锚点查询始终按升序返回，`--order desc` 会被忽略
-- `--context` 默认 50，仅对 `around-*` 有效
-- `around-*` 参数与 `--since`/`--until`/`--all` 互斥
-- `--around-sort-seq`、`--around-server-id`、`--after-sort-seq` 三者互斥
-- `--after-sort-seq` 严格跳过指定序号。若单页在一组同序号消息中间结束，可用 `--around-sort-seq <末尾序号> --context 0` 取齐这一组，再向后读取。固定历史也可直接按 `--offset` 翻页。
+`welink unread --filter` 支持 `private` / `group` / `official` / `folded` / `all`，逗号分隔多选。默认 `all`。
 
-### 5. 群聊查询
+群聊消息里的 `last_sender`、`sender` 和 `stats.top_senders` 会优先显示群昵称（群名片）。如果本地数据库没有群昵称，再回退到联系人备注、微信昵称或 username。
 
-```bash
-welink query 18819405230@chatroom --limit 10   # 群聊 ID
-welink query 周末爬山群                          # 或群名模糊匹配
-```
+`history` / `search` / `new-messages` / `attachments` 和 `stats.top_senders` 在群上下文里同时输出稳定身份三件套：`sender_username`（稳定 wxid，用来区分同名成员）/ `sender_contact_display`（备注 > 昵称 > wxid 兜底）/ `sender_group_nickname`（群名片，等价于 `sender` 的来源，免去再做字符串解析）。当 wxid 解析不到时，这三字段不会输出，避免空字符串污染下游过滤。
 
-### 6. 导出会话
-
-```bash
-welink export 张三 -o /tmp/export/ --all                        # TXT 格式，全部消息
-welink export 张三 -o /tmp/export/ --all --format json           # JSON 格式
-welink export 张三 -o /tmp/export/ --all --no-media              # 跳过媒体文件
-welink export 张三 -o /tmp/export/ --all --show-emoji            # 显示表情细节
-```
-
-**排序默认 `asc`**（时间正序），与 `query` 默认 `desc` 相反。
-
-### 7. 图片解密与转码
-
-```bash
-# 推荐：-d 自动推导 V2 密钥
-welink decode-image input.dat -d <account_data_dir> -o output.png
-
-# 批量目录
-welink decode-image /path/to/dat_dir/ -d <account_data_dir> -o /tmp/output/
-
-# 直接传入 V2 AES key
-welink media decrypt-dat input.dat --v2-key abcdefghijklmnop -o output.png
-```
-
-### 8. 语音提取
-
-```bash
-welink media extract-voice --media-dir <dir> <svr_id> -o voice.mp3    # 默认 MP3（需 ffmpeg）
-welink media extract-voice --media-dir <dir> <svr_id> --raw -o voice.silk  # 原始 SILK
-```
-
-### 8b. Hardlink 路径查询
-
-```bash
-welink media resolve-path --db /path/to/hardlink.db <md5_key>                    # 图片
-welink media resolve-path --db /path/to/hardlink.db --media-type video <key>     # 视频
-welink media resolve-path --db /path/to/hardlink.db --media-type file <key>      # 文件
-```
-
-### 9. 视频号视频解密
-
-```bash
-welink media decrypt-video encrypted.bin --seed 2105122989 -o video.mp4      # 十进制 seed
-welink media decrypt-video encrypted.bin --seed 0x7d844e8d -o video.mp4      # 十六进制 seed
-```
-
-### 10. HTTP API 服务
-
-```bash
-welink server run                                          # 本地启动（默认 127.0.0.1:9100）
-welink server run --host 0.0.0.0 --token mysecret          # 远程访问（必须设 token）
-welink server status / stop / restart                      # 管理服务
-```
-
-### 10a. CLI 自动复用已运行的 server
-
-`sessions`、`contacts`、`query`、`search` 默认会先尝试连接本机 `http://127.0.0.1:9100`，如果 server 可用就走 HTTP，否则回退到本地直查。
-
-| 参数 | 说明 |
-|------|------|
-| `--server-url <url>` | 覆盖默认地址 |
-| `--server-token <token>` | Bearer token |
-| `--server-only` | 只走远程，不回退 |
-| `--no-server` | 强制本地查询 |
-
-### 10b. REST 端点（只读）
-
-| 端点 | 说明 | 关键参数 |
-|------|------|---------|
-| `GET /api/v1/health` | 健康探测 | 无 |
-| `GET /api/v1/sessions` | 会话列表 | `limit`, `offset`, `order`, `show_hidden` |
-| `GET /api/v1/contacts` | 联系人列表 | `limit`, `offset`, `search`, `show_hidden` |
-| `GET /api/v1/messages` | 消息查询 | `contact`（必填）, `limit`, `offset`, `since`, `until`, `type`, `order`, `around_sort_seq`, `around_server_id`, `after_sort_seq`, `context`, `show_hidden` |
-| `GET /api/v1/timeline` | 跨全部会话按时间批量读取消息 | `since`（必填）, `until`（必填）, `limit`, `offset`, `type`, `order`, `show_hidden` |
-| `GET /api/v1/media` | 媒体内容直出 | `server_id`（必填）, `talker`（必填）, `format=ogg\|mp3`（仅语音） |
-| `GET /api/v1/search` | 全文搜索 | `q`（必填）, `talker`, `since`, `until`, `limit`, `offset` |
-| `GET /api/v1/events` | SSE 事件流 | 无 |
-
-图片响应会携带 `X-Wechat-Media-Quality: full|thumbnail`。服务会优先返回本机已有的高清/原图文件；若微信只下载过缩略图，则返回 `thumbnail`，调用方不应长期缓存，并可在微信下载原图后重试。
-
-**认证：** 带 `--token` 启动时须携带 `Authorization: Bearer <token>`。`--host` 不是本机地址时 `--token` 必填。
-
-当前 HTTP API 为**只读**，没有 send/reply/webhook 等写接口。
-
-### 11. 实时监听
-
-```bash
-welink watch                          # 默认启动
-welink watch --poll --poll-ms 5000    # 自定义轮询间隔
-welink watch --format json            # JSON 格式（每行一个 JSON 对象）
-welink watch --show-hidden            # 忽略隐藏配置
-```
-
-### 12. 前置条件检查
-
-```bash
-welink doctor           # 列出各项检查结果（SIP、DevToolsSecurity、_developer、lldb、python3）
-welink doctor --fix      # 对 FAIL 项输出修复命令
-```
-
-## 错误自动恢复
-
-**`error: no key for account <account_id>`**
-
-```bash
-welink status                           # 1. 确认 WeChat 状态
-welink key extract --timeout 120        # 2. 提取密钥
-welink key list                         # 3. 验证密钥
-welink sessions                         # 4. 重试查询
-```
-
-**`task_for_pid failed (kern_return=5)`** — SIP 启用，需在 Recovery Mode 执行 `csrutil disable`。
-
-**`warning: ffmpeg not found`** — 安装 ffmpeg：`brew install ffmpeg`，或 `FFMPEG_PATH=/path/to/ffmpeg welink ...`
-
-## JSON 输出结构
-
-所有查询命令加 `--format json` 返回统一信封：
+`sessions` / `unread` / `history` / `search` / `new-messages` / `stats` / `attachments` 的 stdout 现在统一是 wrapper：
 
 ```json
 {
-  "items": [...],
-  "paging": { "offset": 0, "limit": 20, "returned": 20, "total": 103, "has_more": true },
-  "stats": { "scanned": 103, "skipped": 0, "elapsed_ms": 3 }
+  "messages": [...],
+  "meta": {
+    "status": "ok",
+    "unknown_shards": [],
+    "chat_latest_timestamp": 1715750400,
+    "chat_latest_db": "message/message_2.db",
+    "session_last_timestamp": 1715760000
+  }
 }
 ```
 
-| 命令 | item 关键字段 |
-|------|-------------|
-| sessions | `username`, `display_name`, `avatar_url?`, `summary`, `sort_timestamp`, `direction?` |
-| query | `sort_seq`, `server_id`, `msg_type`, `sender`, `content`, `direction` |
-| timeline API | `sort_seq`, `server_id`, `msg_type`, `sender`, `talker`, `talker_display_name`, `create_time`, `direction`, `snippet`；统一按时间跨会话排序 |
-| contacts | `user_name`, `alias`, `remark`, `nick_name`, `avatar_url?`, `phone`, `labels` |
-| search | `talker`, `sort_seq`, `create_time`, `sender`, `snippet`, `server_id`, `hit_type` |
+其中：
 
-**易混淆字段：**
-- contacts 用 `user_name`（下划线），sessions 用 `username`（无下划线）
-- `avatar_url` 优先取微信小头像地址，缺失时回退大头像地址；本地没有记录时不输出
-- message 的 `sender` 才是消息级 self/other 判断依据
-- `/api/v1/health` 的 `current_account.wxid` 是判断"我发的"的主事实源
+- `status = possibly_stale_unknown_shards`：磁盘上出现 daemon 不认识的新 `message_N.db`，先跑 `sudo wx key extract --hook-seconds 90`
+- `status = possibly_stale`：`session.db` 记录的最新时间明显领先于本次查到的最新消息，结果可能漏消息
+- `status = windowed`：这次查询本来就是窗口化/过滤后的局部视图，不应把它当作"全量最新状态"
+- `--with-meta`：额外返回 `per_shard_latest` / `cache_mode_per_shard`
+- `--debug-source`：在 `--with-meta` 基础上再暴露真实 `shard_paths`
 
-**JSON 编程使用：** JSON 走 stdout，诊断信息走 stderr。分离采集才能正确解析：
+引用消息（appmsg `type=57`）在 `history` / `search` / `new-messages` 输出里会展开为两行：第一行是当前回复，第二行以 `↳` 开头显示被引用原文，例如：
 
-```bash
-OUTPUT=$(welink query 张三 --format json --limit 5)
-echo "$OUTPUT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d['items']))"
+```text
+[引用] 当前回复
+  ↳ 发送者: 被引用内容
 ```
 
-## 分页与排序
+`--type link` / `--type file` 会覆盖微信 appmsg 的链接、文件、合并聊天记录和引用消息等变体；`search --type link` 也会匹配解压并格式化后的引用原文。
+
+### 联系人与群组
 
 ```bash
-welink query 张三 --format json --limit 10 --offset 0    # 第一页
-welink query 张三 --format json --limit 10 --offset 10   # 第二页
-welink query 张三 --order asc                             # 时间正序
-welink query 张三 --all                                   # 获取全部消息（上限 20,000）
+# 联系人列表 / 搜索
+welink contacts
+welink contacts --query "李"
+
+# 群成员列表
+welink members "AI交流群"
 ```
 
-## 消息类型标签（type=49 结构化解析）
+`welink members --json` 每个成员包含：
 
-| 变体 | sub_type | 输出 |
-|------|----------|------|
-| Link | 4, 5, 7, 92 | `[链接] <标题>` |
-| File | 6 | `[文件] <文件名>` |
-| MiniProgram | 33, 36 | `[小程序] <名称>` |
-| MergedMessages | 19 | `[聊天记录] <标题>` |
-| Quote | 57 | `[引用 @发送者: 原文] 回复文本` |
-| Transfer | 2000 | `[转账] ¥金额` |
-| RedEnvelope | 2001, 2003 | `[红包] <标题>` |
-| ChannelVideo | 51, 63 | `[视频号] <标题>` |
-| Pat | 62 | `[拍一拍]` |
+- `username`：微信内部 username
+- `display`：推荐展示名，优先使用群昵称
+- `contact_display`：联系人备注或微信昵称
+- `group_nickname`：群昵称；没有记录时为空字符串
+- `is_owner`：是否群主
 
-JSON `content` 字段为 tagged union：外层 key 是变体名，值是结构化字段。
+Agent 展示群成员时优先用 `display`。需要区分群昵称和联系人名时，再读取 `group_nickname` 与 `contact_display`。
 
-## 文件路径
+### 朋友圈（SNS）
 
-| 类别 | 路径（macOS） | 用途 |
-|------|---------------|------|
-| Config | `~/Library/Application Support/welink/config/` | 密钥、设置 |
-| Cache | `~/Library/Caches/welink/` | 解密后数据库 |
-| State | `~/Library/Application Support/welink/state/` | 服务运行时 |
-| Logs | `~/Library/Logs/welink/` | 服务日志 |
-| Temp | `$TMPDIR/welink/` | 密钥提取临时文件 |
-
-使用 `welink paths` 查看所有路径。
-
-## 注意事项
-
-- 所有命令自动检测账号和密钥，通常无需 `--account` 或 `--key`
-- `query` 支持 wxid、chatroom ID、filehelper，也支持中文名模糊匹配
-- `search` 直接查询 WeChat 自带 `message_fts.db`，无需单独建索引
-- `search` 当前不会自动应用隐藏配置，也没有 `--show-hidden`
-- `--all` 覆盖 `--limit`（当前上限 20,000）；`export --all` 会按批次拉完全部结果
-- `--limit 0` 会退回到该命令的默认值
-- `server run` 启动后会自动增量刷新解密缓存
-
-## 诊断策略
-
-当查询返回空结果时，**不要反复换参数重试**：
+三个命令，作用各不同：
 
 ```bash
-# 1. 检查 stats.skipped
-welink query <contact> --all --format json 2>/dev/null | \
-  python3 -c "import json,sys; d=json.load(sys.stdin); print(f'items={len(d[\"items\"])}, skipped={d[\"stats\"][\"skipped\"]}')"
+# 1) 互动通知（点赞 / 评论，默认仅未读）
+welink sns-notifications
+welink sns-notifications --include-read --since 2026-04-01 -n 100
 
-# 2. skipped > 0 → 重新解密
-welink decrypt
+# 2) 时间线：浏览本地缓存的朋友圈帖子
+welink sns-feed                                    # 近 20 条
+welink sns-feed --user "张三"                      # 只看某人
+welink sns-feed --since 2026-04-01 --until 2026-04-18 -n 100
 
-# 3. items=0 且 skipped=0 → 检查联系人
-welink contacts --search <name> --format json
+# 3) 全文搜索：在正文里找关键词
+welink sns-search "关键词"
+welink sns-search "婚礼" --user "李四" --since 2023-01-01 -n 50
 ```
+
+**字段区分**：
+
+- `sns-notifications` 返回"通知"条目：`type`（`like`/`comment`）、`from_nickname`、`content`（评论正文，点赞为空）、`feed_preview` + `feed_author`（对应的原帖）
+- `sns-feed` / `sns-search` 返回"帖子"条目：`author`、`content`（朋友圈正文）、`media`、`media_count`（图片/视频数）、`location`、`timestamp`；`media` 字段含每张图的 url/thumb/key/token/md5/enc_idx/size，供下游做图片代理或离线渲染。`media_count = media.len()`，按 DOM 解析的合法 `<media>` 子节点计数（malformed XML 返回 0）
+
+> 只保存你本地刷到过的朋友圈（微信 app 按需下载）。没刷到过的帖子不在本地，任何命令都拿不到。
+
+### 公众号文章
+
+公众号的文章推送存在独立的 `biz_message_*.db` 分片，与普通 `message_0.db` 分开：
+
+```bash
+# 最近 50 篇（默认）
+welink biz-articles
+
+# 更多
+welink biz-articles -n 200
+
+# 限定公众号（名称模糊匹配 display name / username）
+welink biz-articles --account "返朴"
+
+# 时间范围（YYYY-MM-DD，发布时间，非接收时间）
+welink biz-articles --since 2026-05-01 --until 2026-05-10
+
+# 仅有未读消息的公众号，每号取最新 1 篇（适合"今天有什么新推送"扫描）
+welink biz-articles --unread
+welink biz-articles --unread --account "Datawhale"   # 与 --account 取交集
+
+# 下游消费：拿 URL 做内容抓取
+welink biz-articles --since 2026-05-10 --json | jq '.[].url'
+```
+
+每条返回的字段：`account` / `account_username`（`gh_*`）/ `title` / `url`（`mp.weixin.qq.com` 链接）/ `digest` / `cover_url` / `time` + `timestamp`（文章发布时间）/ `recv_time_str` + `recv_time`（微信接收推送的时间）。多图文推送会展开为多行。
+
+### 附件提取（图片）
+
+聊天里的图片本体在 `xwechat_files/<wxid>/msg/attach/...` 下加密存储（`.dat`），需要按消息所在 `message_resource.db` 的 md5 + 平台相关 image key 才能解码。两步走：
+
+```bash
+# 1) 先列出图片附件，拿到不透明的 attachment_id
+wx attachments "张三"
+wx attachments "AI群" --kind image -n 100
+wx attachments "AI群" --since 2026-04-01 --until 2026-04-15
+
+# 2) 用 attachment_id 把单个资源解密写到指定路径
+wx extract <attachment_id> -o ~/Desktop/photo.jpg
+wx extract <attachment_id> -o /tmp/x.jpg --overwrite
+```
+
+`attachments` 输出每条带：`attachment_id` / `kind`（当前固定 `image`）/ `type` / `local_id` / `timestamp` / `time`，群聊里另带 `sender` 和稳定身份三件套（同上文）。命令名保留成 `attachments` 是为了后续扩到其他附件类型时不 break CLI。
+
+`extract` 报告里带：`md5` / `dat_path` / `dat_size` / `output` / `output_size` / `format`（实际识别出的图片格式：jpg / png / gif / webp / hevc 等）/ `decoder`（实际选用的解码器：`legacy_xor` / `v1_aes` / `v2`）。
+
+支持的解码档位：
+- **legacy XOR**：早期单字节 XOR，无 magic（按文件首字节探测格式自动反推）
+- **V1 fixed-AES**（`07 08 V1 08 07`）：AES-128-ECB + 固定 key `cfcd208495d565ef`
+- **V2 AES + XOR**（`07 08 V2 08 07`）：AES-128-ECB + raw + XOR；AES key 平台派生
+
+V2 image key 提取（macOS / Windows 自动；Linux 暂不支持）：
+- macOS：`kvcomm` cache（`key_<uin>_*.statistic` 文件名取 uin → `md5(str(uin) + wxid)[:16]`）+ brute-force fallback；`xor_key = uin & 0xff`
+- Windows：扫 `Weixin.exe` 内存匹配 `[A-Za-z0-9]{32|16}` 候选，按 V2 template ciphertext-block 反验
+
+### 收藏与统计
+
+```bash
+# 全部收藏
+welink favorites
+
+# 按类型筛选：text / image / article / card / video
+welink favorites --type image
+
+# 搜索收藏内容
+welink favorites --query "关键词"
+
+# 聊天统计（发言人、消息类型、活跃时段）
+welink stats "AI群"
+welink stats "AI群" --since 2026-01-01
+```
+
+### 导出
+
+```bash
+# 导出为 Markdown（默认）
+welink export "张三" --format markdown -o chat.md
+welink export "张三" -n 2000 --format markdown -o chat.md
+
+# 导出为 JSON
+welink export "AI群" --since 2026-01-01 --format json -o chat.json
+```
+
+### Daemon 管理
+
+```bash
+welink daemon status
+welink daemon stop
+welink daemon logs --follow
+```
+
+---
+
+## Agent 使用建议
+
+查询结果需要程序处理时，统一加 `--json`：
+
+```bash
+welink sessions --json
+welink new-messages --json
+welink search "关键词" --json | jq '.results[0]'
+welink history "张三" --json -n 50 | jq '.messages[0]'
+welink history "张三" --json | jq '.meta'
+welink history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
+```
+
+CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确名称时，先用 `welink contacts --query` 搜索。
+
+---
+
+## 数据文件位置
+
+```
+~/.welink/
+├── config.json       # 配置
+├── all_keys.json     # 数据库密钥（敏感，勿分享）
+├── daemon.sock       # Unix socket
+├── daemon.pid / .log
+└── cache/            # 解密后的数据库缓存
+```
+
+---
+
+## 常见问题
+
+**是不是必须关 SIP？**：不是。SIP 开着即可；init 用本机 Terminal + sudo。
+
+**是不是必须 ad-hoc 重签微信？**：默认不需要。只有 SSH / 无 GUI 且 attach 失败时才考虑，且有副作用。
+
+**微信重启后密钥失效 / 新分片没 key**：重新运行 `sudo wx key extract --hook-seconds 90`（微信必须正在运行；等待期间点开相关聊天）。
+
+**daemon 无响应**：`wx daemon stop` 后重新调用任意命令自动重启。
+
+**找不到聊天**：用 `wx contacts --query` 确认昵称/备注名，或用微信 ID 直接查询。
+
+**为什么只能获取 500 条消息？**：这是默认输出条数，不是硬限制。显式传 `-n` 即可，例如 `wx history "张三" -n 2000` 或 `wx export "张三" -n 2000 -o chat.md`。

@@ -1,0 +1,42 @@
+{
+  "name": "@lichen-zeng/welink",
+  "version": "0.2.0-dev.1",
+  "description": "Query your local WeChat data from the command line. Designed for LLM agent tool calls.",
+  "bin": {
+    "welink": "bin/welink.js"
+  },
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "files": [
+    "bin/",
+    "install.js"
+  ],
+  "optionalDependencies": {
+    "@lichen-zeng/welink-darwin-arm64": "0.2.0-dev.1",
+    "@lichen-zeng/welink-darwin-x64": "0.2.0-dev.1",
+    "@lichen-zeng/welink-linux-x64": "0.2.0-dev.1",
+    "@lichen-zeng/welink-linux-arm64": "0.2.0-dev.1",
+    "@lichen-zeng/welink-win32-x64": "0.2.0-dev.1"
+  },
+  "engines": {
+    "node": ">=14"
+  },
+  "keywords": [
+    "wechat",
+    "cli",
+    "welink",
+    "llm",
+    "ai",
+    "sqlite",
+    "sqlcipher"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lichen-zeng/welink"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
