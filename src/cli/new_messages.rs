@@ -39,27 +39,48 @@ fn save_state(new_state: &HashMap<String, i64>) -> Result<()> {
     Ok(())
 }
 
-pub fn cmd_new_messages(limit: usize, opts: OutputOpts) -> Result<()> {
+pub fn cmd_new_messages(
+    mut privacy: crate::ipc::selection::Privacy,
+    limit: usize,
+    opts: OutputOpts,
+) -> Result<()> {
+    super::selection::load_privacy(&mut privacy)?;
+    anyhow::ensure!(limit > 0, "limit 必须为正");
     let state = load_state();
     let (with_meta, debug_source) = opts.request_flags();
-    let resp = transport::send(Request::NewMessages {
+    let mut resp = transport::send(Request::NewMessages {
+        stream: false,
         state,
         limit,
         with_meta,
         debug_source,
     })?;
 
+    let snapshot = resp.data["new_state"].take();
+    if privacy != Default::default() {
+        let rows = resp.data["messages"]
+            .as_array_mut()
+            .ok_or_else(|| anyhow::anyhow!("响应缺少 messages 数组"))?;
+        super::selection::visible_rows(rows, &privacy);
+        resp.data["count"] = serde_json::json!(rows.len());
+        // The internal checkpoint contains every chat ID, including excluded ones.
+        resp.data.as_object_mut().unwrap().remove("new_state");
+    } else {
+        resp.data["new_state"] = snapshot.clone();
+    }
+    emit_warnings(&resp.data);
+    print_response(&resp.data, &opts)?;
+
     // 保存 daemon 返回的 new_state
-    if let Some(obj) = resp.data.get("new_state").and_then(|v| v.as_object()) {
+    if let Some(obj) = snapshot.as_object() {
         let map: HashMap<String, i64> = obj
             .iter()
             .filter_map(|(k, v)| v.as_i64().map(|ts| (k.clone(), ts)))
             .collect();
         if !map.is_empty() {
-            let _ = save_state(&map);
+            save_state(&map)?;
         }
     }
 
-    emit_warnings(&resp.data);
-    print_response(&resp.data, &opts)
+    Ok(())
 }

@@ -1,3 +1,5 @@
+pub mod selection;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -7,6 +9,9 @@ use std::collections::HashMap;
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     Ping,
+    Scan {
+        query: Box<selection::Scan>,
+    },
     Sessions {
         #[serde(default = "default_limit_20")]
         limit: usize,
@@ -76,6 +81,9 @@ pub enum Request {
         chat: String,
     },
     NewMessages {
+        /// Streaming mode uses a snapshot-only baseline and keeps timestamp ties together.
+        #[serde(default, skip_serializing_if = "is_false")]
+        stream: bool,
         /// 上次检查时各会话的 last_timestamp 快照（username -> ts）
         /// None 表示首次运行，会返回 new_state 供下次使用
         #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,10 +1,14 @@
 use super::history::{parse_time, parse_time_end};
 use super::output::{emit_warnings, print_response, OutputOpts};
 use super::transport;
+use crate::ipc::selection::{Scan, Scope, Selection};
 use crate::ipc::Request;
 use anyhow::Result;
 
 pub fn cmd_search(
+    selection: Selection,
+    offset: Option<usize>,
+    count_by_chat: bool,
     keyword: String,
     chats: Vec<String>,
     limit: usize,
@@ -19,8 +23,25 @@ pub fn cmd_search(
         Some(s) => Some(super::history::parse_msg_type_required(s)?),
         None => None,
     };
-    let chats_opt = if chats.is_empty() { None } else { Some(chats) };
     let (with_meta, debug_source) = opts.request_flags();
+    if selection != Selection::default() || offset.is_some() || count_by_chat {
+        return super::selection::show(
+            Scan {
+                scope: Scope::Search { keyword, chats },
+                selection,
+                limit,
+                offset: offset.unwrap_or_default(),
+                since: since_ts,
+                until: until_ts,
+                msg_type: type_val,
+                count_by_chat,
+                with_meta,
+                debug_source,
+            },
+            opts,
+        );
+    }
+    let chats_opt = if chats.is_empty() { None } else { Some(chats) };
 
     let req = Request::Search {
         keyword,

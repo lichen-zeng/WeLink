@@ -1,9 +1,12 @@
 use super::output::{emit_warnings, print_response, OutputOpts};
 use super::transport;
+use crate::ipc::selection::{Position, Scan, Scope, Selection};
 use crate::ipc::Request;
 use anyhow::Result;
 
 pub fn cmd_history(
+    selection: Selection,
+    position: Position,
     chat: String,
     limit: usize,
     offset: usize,
@@ -23,6 +26,23 @@ pub fn cmd_history(
         None => None,
     };
     let (with_meta, debug_source) = opts.request_flags();
+    if selection != Selection::default() || position != Position::default() {
+        return super::selection::show(
+            Scan {
+                scope: Scope::History { chat, position },
+                selection,
+                limit,
+                offset,
+                since: super::selection::lower(since_ts, before_ts)?,
+                until: super::selection::upper(until_ts, after_ts)?,
+                msg_type: type_val,
+                count_by_chat: false,
+                with_meta,
+                debug_source,
+            },
+            opts,
+        );
+    }
 
     let req = Request::History {
         chat,

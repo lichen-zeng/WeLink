@@ -3,10 +3,14 @@
 use super::history::{parse_time, parse_time_end};
 use super::output::{emit_warnings, print_response, OutputOpts};
 use super::transport;
+use crate::ipc::selection::{Scan, Scope, Selection};
 use crate::ipc::Request;
 use anyhow::Result;
 
 pub fn cmd_timeline(
+    selection: Selection,
+    count_by_chat: bool,
+    chats: Vec<String>,
     limit: usize,
     offset: usize,
     since: Option<String>,
@@ -26,6 +30,23 @@ pub fn cmd_timeline(
         None => None,
     };
     let (with_meta, debug_source) = opts.request_flags();
+    if selection != Selection::default() || !chats.is_empty() || count_by_chat {
+        return super::selection::show(
+            Scan {
+                scope: Scope::Timeline { chats },
+                selection,
+                limit,
+                offset,
+                since: since_ts,
+                until: super::selection::upper(until_ts, after_ts)?,
+                msg_type: type_val,
+                count_by_chat,
+                with_meta,
+                debug_source,
+            },
+            opts,
+        );
+    }
 
     let resp = transport::send(Request::Timeline {
         limit,

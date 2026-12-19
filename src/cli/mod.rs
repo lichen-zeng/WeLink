@@ -14,6 +14,7 @@ pub mod members;
 pub mod new_messages;
 pub mod output;
 pub mod search;
+mod selection;
 pub mod sessions;
 pub mod sns_feed;
 pub mod sns_notifications;
@@ -25,6 +26,7 @@ pub mod unread;
 pub mod watch;
 
 use self::output::OutputOpts;
+use crate::ipc::selection::{Position, Privacy, Selection};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -75,6 +77,10 @@ enum Commands {
     },
     /// 查看聊天记录
     History {
+        #[command(flatten)]
+        selection: Selection,
+        #[command(flatten)]
+        position: Position,
         /// 聊天对象名称（支持模糊匹配）
         chat: String,
         /// 消息数量
@@ -103,10 +109,18 @@ enum Commands {
     },
     /// 搜索消息
     Search {
+        #[command(flatten)]
+        selection: Selection,
+        /// 跳过指定数量的匹配记录
+        #[arg(long)]
+        offset: Option<usize>,
+        /// 按会话统计全部匹配记录，不输出原文
+        #[arg(long, conflicts_with_all = ["limit", "offset", "cursor", "all", "order"])]
+        count_by_chat: bool,
         /// 搜索关键词
         keyword: String,
         /// 限定聊天（可多次指定）
-        #[arg(long = "in", value_name = "CHAT")]
+        #[arg(long = "in", visible_alias = "talker", value_name = "CHAT")]
         chats: Vec<String>,
         /// 结果数量
         #[arg(short = 'n', long, default_value = "20")]
@@ -137,6 +151,13 @@ enum Commands {
     },
     /// 导出聊天记录到文件
     Export {
+        #[command(flatten)]
+        selection: Selection,
+        /// 跳过指定数量的匹配记录
+        #[arg(long)]
+        offset: Option<usize>,
+        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
+        msg_type: Option<String>,
         /// 聊天对象名称
         chat: String,
         /// 起始时间 YYYY-MM-DD
@@ -148,8 +169,8 @@ enum Commands {
         /// 最多导出条数
         #[arg(short = 'n', long, default_value = "500")]
         limit: usize,
-        /// 输出格式 [markdown|txt|json|yaml]
-        #[arg(short = 'f', long, default_value = "markdown", value_parser = ["markdown", "txt", "json", "yaml"])]
+        /// 输出格式 [markdown|txt|json|jsonl|yaml]
+        #[arg(short = 'f', long, default_value = "markdown", value_parser = ["markdown", "txt", "json", "jsonl", "yaml"])]
         format: String,
         /// 输出文件（默认 stdout）
         #[arg(short = 'o', long)]
@@ -178,6 +199,8 @@ enum Commands {
     },
     /// 获取自上次检查以来的新消息
     NewMessages {
+        #[command(flatten)]
+        privacy: Privacy,
         /// 显示数量上限
         #[arg(short = 'n', long, default_value = "200")]
         limit: usize,
@@ -351,6 +374,14 @@ enum Commands {
     },
     /// 跨会话时间线（按时间合并多 chat 消息）
     Timeline {
+        #[command(flatten)]
+        selection: Selection,
+        /// 按会话统计全部匹配记录，不输出原文
+        #[arg(long, conflicts_with_all = ["limit", "offset", "cursor", "all", "order"])]
+        count_by_chat: bool,
+        /// 限定会话，可重复
+        #[arg(long = "in", visible_alias = "talker", value_name = "CHAT")]
+        chats: Vec<String>,
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         #[arg(long, default_value = "0")]
@@ -369,10 +400,15 @@ enum Commands {
     },
     /// 实时监听新消息（轮询 session.db）
     Watch {
+        #[command(flatten)]
+        privacy: Privacy,
+        /// 每条消息输出一行紧凑 JSON
+        #[arg(long, conflicts_with = "json")]
+        jsonl: bool,
         /// 轮询间隔毫秒
         #[arg(long, default_value = "1500")]
         interval: u64,
-        /// 每轮最多拉取条数
+        /// 每轮拉取条数，JSONL 模式会保留末秒内的全部消息
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         #[arg(long)]
@@ -466,6 +502,8 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::History {
+            selection,
+            position,
             chat,
             limit,
             offset,
@@ -476,6 +514,8 @@ fn dispatch(cli: Cli) -> Result<()> {
             msg_type,
             json,
         } => history::cmd_history(
+            selection,
+            position,
             chat,
             limit,
             offset,
@@ -491,6 +531,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Search {
+            selection,
+            offset,
+            count_by_chat,
             keyword,
             chats,
             limit,
@@ -499,6 +542,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             msg_type,
             json,
         } => search::cmd_search(
+            selection,
+            offset,
+            count_by_chat,
             keyword,
             chats,
             limit,
@@ -513,6 +559,9 @@ fn dispatch(cli: Cli) -> Result<()> {
         ),
         Commands::Contacts { query, limit, json } => contacts::cmd_contacts(query, limit, json),
         Commands::Export {
+            selection,
+            offset,
+            msg_type,
             chat,
             since,
             until,
@@ -522,6 +571,9 @@ fn dispatch(cli: Cli) -> Result<()> {
         } => {
             let export_json = format == "json";
             export::cmd_export(
+                selection,
+                offset,
+                msg_type,
                 chat,
                 since,
                 until,
@@ -549,7 +601,8 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Members { chat, json } => members::cmd_members(chat, json),
-        Commands::NewMessages { limit, json } => new_messages::cmd_new_messages(
+        Commands::NewMessages { privacy, limit, json } => new_messages::cmd_new_messages(
+            privacy,
             limit,
             OutputOpts {
                 json,
@@ -643,6 +696,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             KeyAction::Set { db, enc_key } => key_cmd::cmd_key_set(&db, &enc_key),
         },
         Commands::Timeline {
+            selection,
+            count_by_chat,
+            chats,
             limit,
             offset,
             since,
@@ -651,6 +707,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             msg_type,
             json,
         } => timeline::cmd_timeline(
+            selection,
+            count_by_chat,
+            chats,
             limit,
             offset,
             since,
@@ -664,10 +723,14 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Watch {
+            privacy,
+            jsonl,
             interval,
             limit,
             json,
         } => watch::cmd_watch(
+            privacy,
+            jsonl,
             interval,
             limit,
             OutputOpts {

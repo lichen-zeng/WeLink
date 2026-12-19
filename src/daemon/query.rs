@@ -1,3 +1,5 @@
+pub mod selection;
+
 use anyhow::{Context, Result};
 use chrono::{Local, TimeZone, Timelike};
 use regex::Regex;
@@ -630,6 +632,7 @@ pub async fn q_timeline(
 
     let mut all: Vec<Value> = Vec::new();
     let mut sessions_queried = 0usize;
+    let mut sessions_failed = 0usize;
 
     for (idx, s) in sessions.iter().enumerate() {
         let uname = s.get("username").and_then(|v| v.as_str()).unwrap_or("");
@@ -690,7 +693,10 @@ pub async fn q_timeline(
                     }
                 }
             }
-            Err(_) => continue,
+            Err(_) => {
+                sessions_failed += 1;
+                continue;
+            }
         }
 
         // 早停：堆内 top-needed 已满，且更冷会话 last_ts 进不了堆
@@ -719,14 +725,20 @@ pub async fn q_timeline(
         "count": paged.len(),
         "messages": paged,
     });
+    let unknown = current_unknown_shards(db, names);
+    out["meta"] = json!({
+        "source": "timeline",
+        "scope": "recent_sessions",
+        "status": derive_status(None, None, &unknown, true),
+        "unknown_shards": unknown,
+        "sessions_failed": sessions_failed,
+        "sessions_considered": sessions.len(),
+        "sessions_queried": sessions_queried,
+        "session_cap": sess_cap,
+        "per_chat": per_chat,
+    });
     if with_meta || debug_source {
-        out["meta"] = json!({
-            "source": "timeline",
-            "sessions_considered": sessions.len(),
-            "sessions_queried": sessions_queried,
-            "session_cap": sess_cap,
-            "per_chat": per_chat,
-        });
+        out["meta"]["hint"] = json!("使用 --full 扫描所有已知普通消息分片");
     }
     Ok(out)
 }
@@ -752,178 +764,11 @@ async fn search_via_fts(
         return Ok(None);
     };
 
-    // 预先把 --in CHAT 解析成 username，在同一 conn 上查 name2id（勿二次 online-only open）
-    let filter_unames: Option<Vec<String>> = if let Some(list) = chats {
-        let mut u = Vec::new();
-        for chat in list {
-            if let Some(uname) = resolve_username(chat, names) {
-                u.push(uname);
-            }
-        }
-        if u.is_empty() {
-            return Ok(Some(json!({
-                "keyword": keyword,
-                "count": 0,
-                "results": [],
-            })));
-        }
-        Some(u)
-    } else {
-        None
-    };
-
+    let filter_unames = chats.cloned();
     let kw = keyword.to_string();
-    let since2 = since;
-    let until2 = until;
-    let limit2 = limit;
     let names_map = names.map.clone();
-
-    let results: Vec<Value> = tokio::task::spawn_blocking(move || {
-        // name2id: rowid -> username 与 username -> rowid（session filter）
-        let mut id2name: HashMap<i64, String> = HashMap::new();
-        let mut name2id: HashMap<String, i64> = HashMap::new();
-        {
-            let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-            for row in rows.flatten() {
-                name2id.insert(row.1.clone(), row.0);
-                id2name.insert(row.0, row.1);
-            }
-        }
-
-        let session_filter: Option<HashSet<i64>> = if let Some(ref unames) = filter_unames {
-            let mut ids = HashSet::new();
-            for uname in unames {
-                if let Some(id) = name2id.get(uname) {
-                    ids.insert(*id);
-                }
-            }
-            if ids.is_empty() {
-                return Ok(Vec::new());
-            }
-            Some(ids)
-        } else {
-            None
-        };
-
-        let like = format!("%{}%", escape_like_pattern(&kw));
-        let content_tables = [
-            "message_fts_v4_0_content",
-            "message_fts_v4_1_content",
-            "message_fts_v4_2_content",
-            "message_fts_v4_3_content",
-        ];
-        let mut hits: Vec<(i64, i64, i64, i64, i64, String)> = Vec::new();
-        // (create_time, sort_seq, session_id, sender_id, local_type, snippet)
-
-        // session filter 必须进 SQL：LIMIT 在 filter 之前会导致 --in CHAT 结果不全
-        let session_ids: Option<Vec<i64>> =
-            session_filter.as_ref().map(|s| s.iter().copied().collect());
-
-        for table in content_tables {
-            let exists: bool = conn
-                .query_row(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                    [table],
-                    |r| r.get::<_, i64>(0),
-                )
-                .is_ok();
-            if !exists {
-                continue;
-            }
-            let mut clauses = vec!["c0 LIKE ? ESCAPE '\\'".to_string()];
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-            params.push(Box::new(like.clone()));
-            if let Some(s) = since2 {
-                clauses.push("c6 >= ?".into());
-                params.push(Box::new(s));
-            }
-            if let Some(u) = until2 {
-                clauses.push("c6 <= ?".into());
-                params.push(Box::new(u));
-            }
-            if let Some(ref ids) = session_ids {
-                if ids.is_empty() {
-                    continue;
-                }
-                let ph: Vec<&str> = ids.iter().map(|_| "?").collect();
-                clauses.push(format!("c4 IN ({})", ph.join(",")));
-                for id in ids {
-                    params.push(Box::new(*id));
-                }
-            }
-            let sql = format!(
-                "SELECT c0, c1, c2, c3, c4, c5, c6 FROM [{}] WHERE {} ORDER BY c6 DESC LIMIT ?",
-                table,
-                clauses.join(" AND ")
-            );
-            // 多 content 表时多取一些，最终再 truncate
-            params.push(Box::new((limit2 * 4) as i64));
-            let params_ref: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|p| p.as_ref()).collect();
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(params_ref.as_slice(), |r| {
-                Ok((
-                    r.get::<_, String>(0).unwrap_or_default(),
-                    r.get::<_, i64>(1).unwrap_or(0),
-                    r.get::<_, i64>(2).unwrap_or(0),
-                    r.get::<_, i64>(3).unwrap_or(0),
-                    r.get::<_, i64>(4).unwrap_or(0),
-                    r.get::<_, i64>(5).unwrap_or(0),
-                    r.get::<_, i64>(6).unwrap_or(0),
-                ))
-            })?;
-            for row in rows.flatten() {
-                let (snippet, _local_id, sort_seq, local_type, session_id, sender_id, create_time) =
-                    row;
-                hits.push((
-                    create_time,
-                    sort_seq,
-                    session_id,
-                    sender_id,
-                    local_type,
-                    snippet,
-                ));
-            }
-        }
-
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-        hits.truncate(limit2);
-
-        let mut out = Vec::new();
-        for (ts, _sort_seq, session_id, sender_id, local_type, snippet) in hits {
-            let talker = id2name
-                .get(&session_id)
-                .cloned()
-                .unwrap_or_else(|| format!("session:{}", session_id));
-            let sender_u = id2name.get(&sender_id).cloned().unwrap_or_default();
-            let display = names_map
-                .get(&talker)
-                .cloned()
-                .unwrap_or_else(|| talker.clone());
-            let sender_display = if sender_u.is_empty() {
-                String::new()
-            } else {
-                names_map
-                    .get(&sender_u)
-                    .cloned()
-                    .unwrap_or_else(|| sender_u.clone())
-            };
-            let mut row = json!({
-                "timestamp": ts,
-                "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
-                "chat": display,
-                "username": talker,
-                "sender": sender_display,
-                "content": snippet,
-                "type": fmt_type(local_type),
-                "source": "message_fts",
-            });
-            // FTS 片段无完整 XML 时 appmsg_type 可能缺失；type_code/type_id 仍可机读
-            attach_type_fields(&mut row, local_type, &snippet);
-            out.push(row);
-        }
-        Ok::<_, anyhow::Error>(out)
+    let results = tokio::task::spawn_blocking(move || {
+        query_fts_conn(conn, filter_unames, names_map, kw, limit, since, until)
     })
     .await??;
 
@@ -932,6 +777,169 @@ async fn search_via_fts(
         "count": results.len(),
         "results": results,
     })))
+}
+
+fn query_fts_conn(
+    conn: Connection,
+    filter_unames: Option<Vec<String>>,
+    names_map: HashMap<String, String>,
+    kw: String,
+    limit: usize,
+    since: Option<i64>,
+    until: Option<i64>,
+) -> Result<Vec<Value>> {
+    // name2id: rowid -> username 与 username -> rowid（session filter）
+    let mut id2name: HashMap<i64, String> = HashMap::new();
+    let mut name2id: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows.flatten() {
+            name2id.insert(row.1.clone(), row.0);
+            id2name.insert(row.0, row.1);
+        }
+    }
+
+    let session_filter: Option<HashSet<i64>> = if let Some(ref unames) = filter_unames {
+        let mut ids = HashSet::new();
+        for uname in unames {
+            if let Some(id) = name2id.get(uname) {
+                ids.insert(*id);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Some(ids)
+    } else {
+        None
+    };
+
+    let like = format!("%{}%", escape_like_pattern(&kw));
+    let content_tables = [
+        "message_fts_v4_0_content",
+        "message_fts_v4_1_content",
+        "message_fts_v4_2_content",
+        "message_fts_v4_3_content",
+    ];
+    let mut has_content_table = false;
+    let mut hits: Vec<(i64, i64, i64, i64, i64, i64, String)> = Vec::new();
+    // (create_time, sort_seq, local_id, session_id, sender_id, local_type, snippet)
+
+    // session filter 必须进 SQL：LIMIT 在 filter 之前会导致 --in CHAT 结果不全
+    let session_ids: Option<Vec<i64>> =
+        session_filter.as_ref().map(|s| s.iter().copied().collect());
+
+    for table in content_tables {
+        let exists: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                [table],
+                |r| r.get::<_, i64>(0),
+            )
+            .is_ok();
+        if !exists {
+            continue;
+        }
+        has_content_table = true;
+        let mut clauses = vec!["c0 LIKE ? ESCAPE '\\'".to_string()];
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        params.push(Box::new(like.clone()));
+        if let Some(s) = since {
+            clauses.push("c6 >= ?".into());
+            params.push(Box::new(s));
+        }
+        if let Some(u) = until {
+            clauses.push("c6 <= ?".into());
+            params.push(Box::new(u));
+        }
+        if let Some(ref ids) = session_ids {
+            if ids.is_empty() {
+                continue;
+            }
+            let ph: Vec<&str> = ids.iter().map(|_| "?").collect();
+            clauses.push(format!("c4 IN ({})", ph.join(",")));
+            for id in ids {
+                params.push(Box::new(*id));
+            }
+        }
+        let sql = format!(
+            "SELECT c0, c1, c2, c3, c4, c5, c6 FROM [{}] WHERE {} ORDER BY c6 DESC, c2 DESC, c1 DESC, c4 DESC LIMIT ?",
+            table,
+            clauses.join(" AND ")
+        );
+        // 每张表取同一排序下的前 N 条，再合并取全局前 N 条
+        params.push(Box::new(limit.min(i64::MAX as usize) as i64));
+        let params_ref: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|p| p.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_ref.as_slice(), |r| {
+            Ok((
+                r.get::<_, String>(0).unwrap_or_default(),
+                r.get::<_, i64>(1).unwrap_or(0),
+                r.get::<_, i64>(2).unwrap_or(0),
+                r.get::<_, i64>(3).unwrap_or(0),
+                r.get::<_, i64>(4).unwrap_or(0),
+                r.get::<_, i64>(5).unwrap_or(0),
+                r.get::<_, i64>(6).unwrap_or(0),
+            ))
+        })?;
+        for row in rows.flatten() {
+            let (snippet, local_id, sort_seq, local_type, session_id, sender_id, create_time) =
+                row;
+            hits.push((
+                create_time,
+                sort_seq,
+                local_id,
+                session_id,
+                sender_id,
+                local_type,
+                snippet,
+            ));
+        }
+    }
+
+    anyhow::ensure!(has_content_table, "无可用全文索引表");
+    hits.sort_by_key(|r| std::cmp::Reverse((r.0, r.1, r.2, r.3)));
+    hits.truncate(limit);
+
+    let mut out = Vec::new();
+    for (ts, sort_seq, local_id, session_id, sender_id, local_type, snippet) in hits {
+        let talker = id2name
+            .get(&session_id)
+            .cloned()
+            .unwrap_or_else(|| format!("session:{}", session_id));
+        let sender_u = id2name.get(&sender_id).cloned().unwrap_or_default();
+        let display = names_map
+            .get(&talker)
+            .cloned()
+            .unwrap_or_else(|| talker.clone());
+        let sender_display = if sender_u.is_empty() {
+            String::new()
+        } else {
+            names_map
+                .get(&sender_u)
+                .cloned()
+                .unwrap_or_else(|| sender_u.clone())
+        };
+        let mut row = json!({
+            "timestamp": ts,
+            "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
+            "chat": display,
+            "username": talker,
+            "sender": sender_display,
+            "local_id": local_id,
+            "sort_seq": sort_seq,
+            "sender_username": sender_u,
+            "content": snippet,
+            "type": fmt_type(local_type),
+            "source": "message_fts",
+        });
+        // FTS 片段无完整 XML 时 appmsg_type 可能缺失；type_code/type_id 仍可机读
+        attach_type_fields(&mut row, local_type, &snippet);
+        out.push(row);
+    }
+    Ok(out)
 }
 
 /// 搜索消息
@@ -947,6 +955,13 @@ pub async fn q_search(
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
+    anyhow::ensure!(!keyword.trim().is_empty(), "关键词不能为空");
+    // Validate every requested chat before trying any search backend.
+    let chats = chats
+        .map(|items| {
+            items.iter().map(|item| selection::name(item, names)).collect::<Result<Vec<_>>>()
+        })
+        .transpose()?;
     // 优先走 message_fts.db 的 content 表（LIKE），避免解密/扫描所有 message_N
     // 自定义 tokenizer 的 MATCH 路径需要 MMFtsTokenizer，这里用 content 表兜底。
     if msg_type.is_none() {
@@ -1542,7 +1557,7 @@ fn query_messages_conn(
     let sql = format!(
         "SELECT local_id, local_type, create_time, real_sender_id,
                 message_content, WCDB_CT_message_content
-         FROM [{}] {} ORDER BY create_time DESC LIMIT ? OFFSET ?",
+         FROM [{}] {} ORDER BY create_time DESC, local_id DESC LIMIT ? OFFSET ?",
         table, where_clause
     );
 
@@ -3654,6 +3669,7 @@ pub async fn q_new_messages(
     names: &Names,
     state: Option<HashMap<String, i64>>,
     limit: usize,
+    stream: bool,
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
@@ -3703,7 +3719,7 @@ pub async fn q_new_messages(
 
     let unknown_shards = current_unknown_shards(db, names);
 
-    if changed.is_empty() {
+    if changed.is_empty() || (stream && state.is_none()) {
         let meta = meta_for_global_query(
             0,
             0,
@@ -3723,8 +3739,7 @@ pub async fn q_new_messages(
     }
 
     // 4. 只查询有新消息的会话的消息表
-    // per_table_limit 取 limit*5 防止单表截断，最终由全局 truncate 收尾
-    let per_table_limit = limit.saturating_mul(5).max(200);
+    let per_table_limit = if stream { limit } else { limit.saturating_mul(5).max(200) };
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut scanned_rel_keys: HashSet<String> = HashSet::new();
     let mut hit_rel_keys: HashSet<String> = HashSet::new();
@@ -3772,6 +3787,7 @@ pub async fn q_new_messages(
             let rel_key_for_hit = shard.rel_key.clone();
 
             let Some((conn, _)) = db.open_query_conn(&rel).await? else {
+                anyhow::ensure!(!stream, "读取消息分片失败，监听进度未推进");
                 eprintln!("[new-messages] open failed for {}", rel);
                 continue;
             };
@@ -3779,28 +3795,7 @@ pub async fn q_new_messages(
             let msgs: Vec<Value> = match tokio::task::spawn_blocking(move || {
                 let id2u = load_id2u(&conn);
 
-                let sql = format!(
-                    "SELECT local_id, local_type, create_time, real_sender_id,
-                            message_content, WCDB_CT_message_content
-                     FROM [{}] WHERE create_time > ? ORDER BY create_time ASC LIMIT ?",
-                    tname
-                );
-                let rows: Vec<_> = conn
-                    .prepare(&sql)
-                    .and_then(|mut stmt| {
-                        stmt.query_map(rusqlite::params![since_ts, per_table_limit as i64], |row| {
-                            Ok((
-                                row.get::<_, i64>(0)?,
-                                row.get::<_, i64>(1)?,
-                                row.get::<_, i64>(2)?,
-                                row.get::<_, i64>(3)?,
-                                get_content_bytes(row, 4),
-                                row.get::<_, i64>(5).unwrap_or(0),
-                            ))
-                        })
-                        .map(|it| it.filter_map(|r| r.ok()).collect())
-                    })
-                    .unwrap_or_default();
+                let rows = selection::incoming_rows(&conn, &tname, since_ts, per_table_limit, stream)?;
 
                 let mut result = Vec::new();
                 for (local_id, local_type, ts, real_sender_id, content_bytes, ct) in rows {
@@ -3820,6 +3815,8 @@ pub async fn q_new_messages(
                     let mut msg = json!({
                         "chat": display2,
                         "username": uname2,
+                        "local_id": local_id,
+                        "sender_username": id2u.get(&real_sender_id).filter(|id| !is_group || **id != uname2).unwrap_or(&sender_username),
                         "is_group": is_group,
                         "chat_type": chat_type,
                         "timestamp": ts,
@@ -3841,10 +3838,12 @@ pub async fn q_new_messages(
             {
                 Ok(Ok(v)) => v,
                 Ok(Err(e)) => {
+                    if stream { return Err(e); }
                     eprintln!("[new-messages] skip {}: {}", tname_for_log, e);
                     continue;
                 }
                 Err(e) => {
+                    if stream { return Err(e.into()); }
                     eprintln!("[new-messages] task error: {}", e);
                     continue;
                 }
@@ -3858,7 +3857,7 @@ pub async fn q_new_messages(
     }
 
     all_msgs.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
-    all_msgs.truncate(limit);
+    selection::truncate_batch(&mut all_msgs, limit, stream);
 
     // 5. 重建 new_state，防止全局 limit 截断导致消息永久丢失：
     //    - 未变化的会话：沿用 session.db 的 last_timestamp（即 session_ts_map）
@@ -3891,6 +3890,7 @@ pub async fn q_new_messages(
                 returned_max_ts[uname]
             }
             (false, Some(prev)) => prev, // 后续 + 截断：保持旧 since
+            (false, None) if stream => fallback_ts,
             (false, None) => {
                 // 首次 + 截断：advance 到 session_ts 兜底，避免 since_ts 锁死。
                 new_state.get(uname).copied().unwrap_or(fallback_ts)

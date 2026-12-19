@@ -146,6 +146,10 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
     };
 
     match req {
+        Scan { query: scan } => match query::selection::run(db, names_arc, *scan).await {
+            Ok(v) => Response::ok(v),
+            Err(e) => Response::err(format!("{e:#}")),
+        },
         Ping => Response::ok(serde_json::json!({ "pong": true })),
         Sessions {
             limit,
@@ -235,12 +239,13 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
             Err(e) => Response::err(e.to_string()),
         },
         NewMessages {
+            stream,
             state,
             limit,
             with_meta,
             debug_source,
         } => {
-            match query::q_new_messages(db, &names_arc, state, limit, with_meta, debug_source).await
+            match query::q_new_messages(db, &names_arc, state, limit, stream, with_meta, debug_source).await
             {
                 Ok(v) => Response::ok(v),
                 Err(e) => Response::err(e.to_string()),

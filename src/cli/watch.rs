@@ -30,15 +30,16 @@ fn load_state() -> HashMap<String, i64> {
         .unwrap_or_default()
 }
 
-fn save_state(map: &HashMap<String, i64>) {
+fn save_state(map: &HashMap<String, i64>) -> Result<()> {
     let path = state_file();
     if let Some(p) = path.parent() {
-        let _ = std::fs::create_dir_all(p);
+        std::fs::create_dir_all(p)?;
     }
-    let _ = std::fs::write(
+    std::fs::write(
         path,
-        serde_json::to_string_pretty(&serde_json::json!({ "sessions": map })).unwrap_or_default(),
-    );
+        serde_json::to_string_pretty(&serde_json::json!({ "sessions": map }))?,
+    )?;
+    Ok(())
 }
 
 fn file_mtime_ns(p: &std::path::Path) -> u64 {
@@ -66,10 +67,18 @@ fn session_source_mtime() -> u64 {
         .max(file_mtime_ns(&shm))
 }
 
-pub fn cmd_watch(interval_ms: u64, limit: usize, opts: OutputOpts) -> Result<()> {
+pub fn cmd_watch(
+    mut privacy: crate::ipc::selection::Privacy,
+    jsonl: bool,
+    interval_ms: u64,
+    limit: usize,
+    opts: OutputOpts,
+) -> Result<()> {
+    super::selection::load_privacy(&mut privacy)?;
     let interval = Duration::from_millis(interval_ms.max(200));
     let mut state = load_state();
-    let mut last_mtime = session_source_mtime();
+    anyhow::ensure!(limit > 0, "limit 必须为正");
+    let mut last_mtime = 0;
     eprintln!(
         "watching session.db(+wal) (poll {}ms). Ctrl+C 退出…",
         interval.as_millis()
@@ -78,6 +87,7 @@ pub fn cmd_watch(interval_ms: u64, limit: usize, opts: OutputOpts) -> Result<()>
     // 首次：若无 state，只同步快照不刷屏
     if state.is_empty() {
         let resp = transport::send(Request::NewMessages {
+            stream: jsonl,
             state: None,
             limit,
             with_meta: false,
@@ -88,7 +98,7 @@ pub fn cmd_watch(interval_ms: u64, limit: usize, opts: OutputOpts) -> Result<()>
                 .iter()
                 .filter_map(|(k, v)| v.as_i64().map(|t| (k.clone(), t)))
                 .collect();
-            save_state(&state);
+            save_state(&state)?;
             eprintln!("已建立 baseline（{} 会话），等待新消息…", state.len());
         }
     }
@@ -99,10 +109,10 @@ pub fn cmd_watch(interval_ms: u64, limit: usize, opts: OutputOpts) -> Result<()>
         if mt != 0 && mt == last_mtime {
             continue;
         }
-        last_mtime = mt;
 
         // 偶发错误（daemon 重启中 / 单次查询失败）不应带崩整个 watch 循环
         let resp = match transport::send(Request::NewMessages {
+            stream: jsonl,
             state: Some(state.clone()),
             limit,
             with_meta: false,
@@ -115,26 +125,16 @@ pub fn cmd_watch(interval_ms: u64, limit: usize, opts: OutputOpts) -> Result<()>
             }
         };
 
-        if let Some(obj) = resp.data.get("new_state").and_then(|v| v.as_object()) {
-            state = obj
-                .iter()
-                .filter_map(|(k, v)| v.as_i64().map(|t| (k.clone(), t)))
-                .collect();
-            save_state(&state);
-        }
-
-        let messages = resp
-            .data
-            .get("messages")
-            .cloned()
-            .unwrap_or(serde_json::Value::Array(vec![]));
-        let n = messages.as_array().map(|a| a.len()).unwrap_or(0);
-        if n == 0 {
-            continue;
-        }
-
-        if opts.json {
-            let _ = print_value(&messages, &super::output::resolve(true));
+        let mut messages = resp.data["messages"].clone();
+        let rows = messages
+            .as_array_mut()
+            .ok_or_else(|| anyhow::anyhow!("响应缺少 messages 数组"))?;
+        let n = rows.len();
+        super::selection::visible_rows(rows, &privacy);
+        if jsonl {
+            write_events(std::io::stdout().lock(), rows)?;
+        } else if !rows.is_empty() && opts.json {
+            print_value(&messages, &super::output::resolve(true))?;
         } else {
             // 逐条打印一行摘要
             if let Some(arr) = messages.as_array() {
@@ -152,5 +152,42 @@ pub fn cmd_watch(interval_ms: u64, limit: usize, opts: OutputOpts) -> Result<()>
                 }
             }
         }
+        // Only advance after successful output. Drain full batches without waiting for another write.
+        last_mtime = if n >= limit { 0 } else { mt };
+        if let Some(obj) = resp.data.get("new_state").and_then(|v| v.as_object()) {
+            state = obj
+                .iter()
+                .filter_map(|(k, v)| v.as_i64().map(|t| (k.clone(), t)))
+                .collect();
+            save_state(&state)?;
+        }
+    }
+}
+
+fn write_events(sink: impl std::io::Write, rows: &mut [serde_json::Value]) -> Result<()> {
+    for message in rows.iter_mut() {
+        let obj = message
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("无效的消息事件"))?;
+        obj.insert("event".into(), serde_json::json!("message"));
+    }
+    super::selection::write_lines(sink, rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn jsonl_event_is_single_line_and_writer_errors_propagate() {
+        let mut rows = [json!({"content":"line1\nline2","username":"test"})];
+        let mut sink = vec![];
+        write_events(&mut sink, &mut rows).unwrap();
+        assert_eq!(sink.iter().filter(|b| **b == b'\n').count(), 1);
+        let event: serde_json::Value = serde_json::from_slice(&sink).unwrap();
+        assert_eq!(event["event"], "message");
+        assert_eq!(event["content"], "line1\nline2");
+        assert!(write_events(&mut [0u8; 1][..], &mut rows).is_err());
     }
 }
