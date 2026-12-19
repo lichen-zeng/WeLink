@@ -2,9 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, macos, windows]
   pull_request:
-    branches: [main]
+    branches: [main, macos, windows]
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,3 +42,14 @@ jobs:
         with:
           toolchain: 1.97.1
       - run: cargo test --locked --workspace
+
+  windows-paths:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.1
+          components: clippy
+      - run: cargo clippy --locked -p wx-paths --all-targets -- -D warnings
+      - run: cargo test --locked -p wx-paths

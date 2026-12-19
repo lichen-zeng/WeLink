@@ -37,6 +37,10 @@
 
 ## 支持范围
 
+当前正式版仅支持 macOS。Windows x64 正在适配，尚无可安装的正式版。下方安装和使用说明适用于 Mac。
+
+两个平台共用 Rust 工作区和版本号。`main` 保存稳定代码，`macos` 和 `windows` 分别用于平台开发。参见[协作流程](docs/development.md)、[macOS 验证](docs/macos.md)和 [Windows 开发环境](docs/windows.md)。
+
 - **平台**：macOS（arm64 / Apple Silicon）
 - **WeChat 版本**：4.1.7.x / 4.1.8.x
 

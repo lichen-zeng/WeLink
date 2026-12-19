@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions are welcome! Here's how to get started.
+See [development](docs/development.md) for branch conventions and [Windows setup](docs/windows.md) for the current port. The full build below currently targets macOS.
 
 ## Development Setup
 
@@ -32,7 +32,7 @@ cargo clippy -- -D warnings
 Open an [issue](https://github.com/lichen-zeng/welink/issues) with:
 
 - welink version (`welink --version`)
-- macOS version
+- OS version and CPU architecture
 - WeChat version
 - Steps to reproduce
 - Expected vs actual behavior
