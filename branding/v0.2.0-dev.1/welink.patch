@@ -1,0 +1,1129 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index b38088f..ccf6c63 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -31,25 +31,25 @@
+             target: aarch64-apple-darwin
+-            asset: wx-macos-arm64
++            asset: welink-macos-arm64
+             npm_dir: darwin-arm64
+-            bin: wx
++            bin: welink
+           - os: macos-latest
+             target: x86_64-apple-darwin
+-            asset: wx-macos-x86_64
++            asset: welink-macos-x86_64
+             npm_dir: darwin-x64
+-            bin: wx
++            bin: welink
+           - os: ubuntu-latest
+             target: x86_64-unknown-linux-gnu
+-            asset: wx-linux-x86_64
++            asset: welink-linux-x86_64
+             npm_dir: linux-x64
+-            bin: wx
++            bin: welink
+           - os: ubuntu-latest
+             target: aarch64-unknown-linux-gnu
+-            asset: wx-linux-arm64
++            asset: welink-linux-arm64
+             npm_dir: linux-arm64
+-            bin: wx
++            bin: welink
+           - os: windows-latest
+             target: x86_64-pc-windows-msvc
+-            asset: wx-windows-x86_64.exe
++            asset: welink-windows-x86_64.exe
+             npm_dir: win32-x64
+-            bin: wx.exe
++            bin: welink.exe
+
+@@ -87,5 +87,5 @@
+         run: |
+-          cp target/${{ matrix.target }}/release/wx ${{ matrix.asset }}
++          cp target/${{ matrix.target }}/release/welink ${{ matrix.asset }}
+           mkdir -p npm/platforms/${{ matrix.npm_dir }}/bin
+-          cp target/${{ matrix.target }}/release/wx npm/platforms/${{ matrix.npm_dir }}/bin/wx
++          cp target/${{ matrix.target }}/release/welink npm/platforms/${{ matrix.npm_dir }}/bin/welink
+
+@@ -95,5 +95,5 @@
+         run: |
+-          Copy-Item "target\${{ matrix.target }}\release\wx.exe" "${{ matrix.asset }}"
++          Copy-Item "target\${{ matrix.target }}\release\welink.exe" "${{ matrix.asset }}"
+           New-Item -ItemType Directory -Force -Path "npm\platforms\${{ matrix.npm_dir }}\bin" | Out-Null
+-          Copy-Item "target\${{ matrix.target }}\release\wx.exe" "npm\platforms\${{ matrix.npm_dir }}\bin\wx.exe"
++          Copy-Item "target\${{ matrix.target }}\release\welink.exe" "npm\platforms\${{ matrix.npm_dir }}\bin\welink.exe"
+
+@@ -138,7 +138,7 @@
+             mkdir -p npm/platforms/$dir/bin
+-            cp npm-bins/npm-$dir/wx npm/platforms/$dir/bin/wx
+-            chmod +x npm/platforms/$dir/bin/wx
++            cp npm-bins/npm-$dir/welink npm/platforms/$dir/bin/welink
++            chmod +x npm/platforms/$dir/bin/welink
+           done
+           mkdir -p npm/platforms/win32-x64/bin
+-          cp npm-bins/npm-win32-x64/wx.exe npm/platforms/win32-x64/bin/wx.exe
++          cp npm-bins/npm-win32-x64/welink.exe npm/platforms/win32-x64/bin/welink.exe
+
+@@ -164,3 +164,3 @@
+           fi
+-          cd npm/wx-cli
++          cd npm/welink
+           npm publish 2>&1 | tee /tmp/npm-out.txt || grep -q "previously published" /tmp/npm-out.txt || exit 1
+diff --git a/AGENTS.md b/AGENTS.md
+index a9cdc28..7b91dc6 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1,2 +1,2 @@
+-# wx-cli Agent Rules
++# 微令 · WeLink Agent Rules
+
+@@ -30,3 +30,3 @@
+
+-- remote 名称：`origin` → `git@github.com:botiverse/wx-cli.git`（SSH）
++- remote 名称：`origin` → `git@github.com:lichen-zeng/welink.git`（SSH）
+ - 不要使用已 DMCA 的 `jackwener/wx-cli`
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 876859b..477268a 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -1,2 +1,2 @@
+-# wx-cli Project Rules
++# 微令 · WeLink Project Rules
+
+@@ -42,3 +42,3 @@
+ - 打 tag 前确认 `cargo check` 和 `cargo update --workspace` 都已完成
+-- remote 使用 `origin` → `git@github.com:botiverse/wx-cli.git`（SSH）
++- remote 使用 `origin` → `git@github.com:lichen-zeng/welink.git`（SSH）
+ - 不要使用已 DMCA 的 `jackwener/wx-cli`
+diff --git a/Cargo.lock b/Cargo.lock
+index a2b0297..ed5bf45 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1337,4 +1337,4 @@
+ [[package]]
+-name = "wx-cli"
+-version = "0.6.4"
++name = "welink"
++version = "0.2.0-dev.1"
+ dependencies = [
+diff --git a/Cargo.toml b/Cargo.toml
+index a4dc544..5afa71c 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,8 +1,8 @@
+ [package]
+-name = "wx-cli"
+-version = "0.6.4"
++name = "welink"
++version = "0.2.0-dev.1"
+ edition = "2021"
+-description = "WeChat 4.x (macOS/Linux) local data CLI — decrypt SQLCipher DBs, query chat history, watch new messages"
++description = "WeLink — WeChat 4.x (macOS/Linux) local data CLI — decrypt SQLCipher DBs, query chat history, watch new messages"
+ license = "Apache-2.0"
+-repository = "https://github.com/botiverse/wx-cli"
++repository = "https://github.com/lichen-zeng/welink"
+ keywords = ["wechat", "sqlcipher", "decrypt", "cli"]
+@@ -12,3 +12,3 @@
+ [[bin]]
+-name = "wx"
++name = "welink"
+ path = "src/main.rs"
+diff --git a/README.md b/README.md
+index 33f0899..0e825e9 100644
+--- a/README.md
++++ b/README.md
+@@ -2,3 +2,3 @@
+
+-# wx-cli
++# 微令 · WeLink
+
+@@ -21,3 +21,3 @@
+ ```bash
+-npx skills add botiverse/wx-cli
++npx skills add lichen-zeng/welink
+ ```
+@@ -27,8 +27,8 @@
+ ```bash
+-npx skills add botiverse/wx-cli -g
++npx skills add lichen-zeng/welink -g
+ ```
+
+-安装后 agent 会自动读取 `SKILL.md`，了解如何安装和调用 wx-cli。
++安装后 agent 会自动读取 `SKILL.md`，了解如何安装和调用 welink。
+
+-源码与发布仓库：[botiverse/wx-cli](https://github.com/botiverse/wx-cli)。
++源码与发布仓库：[lichen-zeng/welink](https://github.com/lichen-zeng/welink)。
+
+@@ -47,3 +47,3 @@
+
+-> **当前仓库 [botiverse/wx-cli](https://github.com/botiverse/wx-cli) 为 private。**  
++> **当前仓库 [lichen-zeng/welink](https://github.com/lichen-zeng/welink) 为 private。**
+ > 匿名 `curl` / 公开 npm 旧包（`@jackwener/wx-cli@0.3.0`）**拿不到**本仓库最新二进制。  
+@@ -54,3 +54,3 @@
+ ```bash
+-git clone git@github.com:botiverse/wx-cli.git && cd wx-cli
++git clone git@github.com:lichen-zeng/welink.git && cd welink
+ cargo build --release
+@@ -58,4 +58,4 @@
+ mkdir -p ~/.local/bin
+-cp target/release/wx ~/.local/bin/wx
+-wx --version   # 应显示当前 Cargo.toml 版本，如 0.6.3
++cp target/release/welink ~/.local/bin/welink
++welink --version   # 应显示当前 Cargo.toml 版本，如 0.2.0-dev.1
+ ```
+@@ -65,6 +65,6 @@
+ ```powershell
+-git clone git@github.com:botiverse/wx-cli.git
+-cd wx-cli
++git clone git@github.com:lichen-zeng/welink.git
++cd welink
+ cargo build --release
+-# 将 target\release\wx.exe 放到 PATH 目录
++# 将 target\release\welink.exe 放到 PATH 目录
+ ```
+@@ -76,3 +76,3 @@
+ cargo build --release
+-cp target/release/wx ~/.local/bin/wx
++cp target/release/welink ~/.local/bin/welink
+ ```
+@@ -84,3 +84,3 @@
+
+-从 [Releases](https://github.com/botiverse/wx-cli/releases) 下载：
++从 [Releases](https://github.com/lichen-zeng/welink/releases) 下载：
+
+@@ -88,10 +88,10 @@
+ |------|------|
+-| macOS Apple Silicon | `wx-macos-arm64` |
+-| macOS Intel | `wx-macos-x86_64` |
+-| Linux x86_64 | `wx-linux-x86_64` |
+-| Linux arm64 | `wx-linux-arm64` |
+-| Windows x86_64 | `wx-windows-x86_64.exe` |
++| macOS Apple Silicon | `welink-macos-arm64` |
++| macOS Intel | `welink-macos-x86_64` |
++| Linux x86_64 | `welink-linux-x86_64` |
++| Linux arm64 | `welink-linux-arm64` |
++| Windows x86_64 | `welink-windows-x86_64.exe` |
+
+ ```bash
+-chmod +x wx-macos-arm64 && mv wx-macos-arm64 ~/.local/bin/wx
++chmod +x welink-macos-arm64 && mv welink-macos-arm64 ~/.local/bin/welink
+ ```
+@@ -101,5 +101,5 @@
+ ```bash
+-# 需已登录 gh 且对 botiverse/wx-cli 有读权限
+-gh release download -R botiverse/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx
+-chmod +x ~/.local/bin/wx
++# 需已登录 gh 且对 lichen-zeng/welink 有读权限
++gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink
++chmod +x ~/.local/bin/welink
+ ```
+@@ -109,3 +109,3 @@
+ ```bash
+-curl -fsSL https://raw.githubusercontent.com/botiverse/wx-cli/main/install.sh | bash
++curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh | bash
+ ```
+@@ -206,12 +206,12 @@
+ ```bash
+-wx sessions                                      # 最近 20 个会话
+-wx unread                                        # 有未读消息的会话
+-wx unread --filter private,group                 # 只看真人未读（过滤公众号/折叠入口）
+-wx new-messages                                  # 上次检查后的新消息（增量）
+-wx history "张三"                                # 最近 50 条记录
+-wx history "张三" -n 2000                        # 拉更多历史消息
+-wx history "AI群" --since 2026-04-01 --until 2026-04-15
+-wx search "关键词"                               # 全库搜索
+-wx search "关键词" -n 500                        # 放宽搜索结果条数
+-wx search "会议" --in "工作群" --since 2026-01-01
++welink sessions                                      # 最近 20 个会话
++welink unread                                        # 有未读消息的会话
++welink unread --filter private,group                 # 只看真人未读（过滤公众号/折叠入口）
++welink new-messages                                  # 上次检查后的新消息（增量）
++welink history "张三"                                # 最近 50 条记录
++welink history "张三" -n 2000                        # 拉更多历史消息
++welink history "AI群" --since 2026-04-01 --until 2026-04-15
++welink search "关键词"                               # 全库搜索
++welink search "关键词" -n 500                        # 放宽搜索结果条数
++welink search "会议" --in "工作群" --since 2026-01-01
+ ```
+@@ -255,11 +255,11 @@
+ ```bash
+-wx sns-notifications                             # 点赞/评论通知（默认仅未读）
+-wx sns-notifications --include-read -n 100       # 含已读
++welink sns-notifications                             # 点赞/评论通知（默认仅未读）
++welink sns-notifications --include-read -n 100       # 含已读
+
+-wx sns-feed                                      # 近 20 条朋友圈（时间线）
+-wx sns-feed --user "张三"                        # 限定作者
+-wx sns-feed --since 2026-04-01 -n 100            # 按时间
++welink sns-feed                                      # 近 20 条朋友圈（时间线）
++welink sns-feed --user "张三"                        # 限定作者
++welink sns-feed --since 2026-04-01 -n 100            # 按时间
+
+-wx sns-search "关键词"                           # 全文搜索朋友圈正文
+-wx sns-search "婚礼" --user "李四" --since 2023-01-01
++welink sns-search "关键词"                           # 全文搜索朋友圈正文
++welink sns-search "婚礼" --user "李四" --since 2023-01-01
+ ```
+@@ -276,8 +276,8 @@
+ ```bash
+-wx biz-articles                                   # 最近 50 篇
+-wx biz-articles -n 200                            # 更多
+-wx biz-articles --account "返朴"                  # 限定公众号（名称模糊匹配）
+-wx biz-articles --since 2026-05-01 --until 2026-05-10
+-wx biz-articles --unread                          # 仅有未读的公众号，每号取最新 1 篇
+-wx biz-articles --json | jq '.[].url'             # 下游消费 URL
++welink biz-articles                                   # 最近 50 篇
++welink biz-articles -n 200                            # 更多
++welink biz-articles --account "返朴"                  # 限定公众号（名称模糊匹配）
++welink biz-articles --since 2026-05-01 --until 2026-05-10
++welink biz-articles --unread                          # 仅有未读的公众号，每号取最新 1 篇
++welink biz-articles --json | jq '.[].url'             # 下游消费 URL
+ ```
+@@ -318,8 +318,8 @@
+ ```bash
+-wx contacts                  # 联系人列表
+-wx contacts --query "李"     # 按名字搜索
+-wx members "AI交流群"        # 群成员列表
++welink contacts                  # 联系人列表
++welink contacts --query "李"     # 按名字搜索
++welink members "AI交流群"        # 群成员列表
+ ```
+
+-`wx members --json` 返回的成员字段包括：
++`welink members --json` 返回的成员字段包括：
+
+@@ -334,7 +334,7 @@
+ ```bash
+-wx favorites                          # 全部收藏
+-wx favorites --type image             # 按类型筛选（text/image/article/card/video）
+-wx favorites --query "关键词"         # 搜索收藏内容
+-wx stats "AI群"                       # 聊天统计
+-wx stats "AI群" --since 2026-01-01   # 指定时间范围
++welink favorites                          # 全部收藏
++welink favorites --type image             # 按类型筛选（text/image/article/card/video）
++welink favorites --query "关键词"         # 搜索收藏内容
++welink stats "AI群"                       # 聊天统计
++welink stats "AI群" --since 2026-01-01   # 指定时间范围
+ ```
+@@ -344,5 +344,5 @@
+ ```bash
+-wx export "张三" --format markdown -o chat.md
+-wx export "张三" -n 2000 --format markdown -o chat.md
+-wx export "AI群" --since 2026-01-01 --format json
++welink export "张三" --format markdown -o chat.md
++welink export "张三" -n 2000 --format markdown -o chat.md
++welink export "AI群" --since 2026-01-01 --format json
+ ```
+@@ -354,7 +354,7 @@
+ ```bash
+-wx sessions --json
+-wx search "关键词" --json | jq '.results[0].content'
+-wx new-messages --json
+-wx history "张三" --json | jq '.meta'
+-wx history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
++welink sessions --json
++welink search "关键词" --json | jq '.results[0].content'
++welink new-messages --json
++welink history "张三" --json | jq '.meta'
++welink history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
+ ```
+@@ -364,5 +364,5 @@
+ ```bash
+-wx daemon status
+-wx daemon stop
+-wx daemon logs --follow
++welink daemon status
++welink daemon stop
++welink daemon logs --follow
+ ```
+@@ -374,3 +374,3 @@
+ ```
+-wx (CLI) ──Unix socket──▶ wx-daemon (后台进程)
++welink (CLI) ──Unix socket──▶ welink-daemon (后台进程)
+                               │
+@@ -381,6 +381,6 @@
+
+-daemon 首次解密后将数据库和 mtime 持久化到 `~/.wx-cli/cache/`。重启后 mtime 未变则直接复用，无需重解密。
++daemon 首次解密后将数据库和 mtime 持久化到 `~/.welink/cache/`。重启后 mtime 未变则直接复用，无需重解密。
+
+ ```
+-~/.wx-cli/
++~/.welink/
+ ├── config.json       # 配置
+diff --git a/SKILL.md b/SKILL.md
+index 3904031..afe0e78 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -1,7 +1,7 @@
+ ---
+-name: wx-cli
+-description: "wx-cli — 从本地微信数据库查询聊天记录、联系人、会话、收藏等。用户提到微信聊天记录、联系人、消息历史、群成员、收藏内容时，使用此 skill 安装并调用 wx-cli。"
++name: welink
++description: "微令 · WeLink — 从本地微信数据库查询聊天记录、联系人、会话、收藏等。用户提到微信聊天记录、联系人、消息历史、群成员、收藏内容时，使用此 skill 安装并调用 welink。"
+ ---
+
+-# wx-cli
++# 微令 · WeLink
+
+@@ -16,3 +16,3 @@
+ - wechat history / messages / contacts
+-- wx-cli
++- welink
+ - 帮我看看微信里
+@@ -38,3 +38,3 @@
+
+-源码仓库：[botiverse/wx-cli](https://github.com/botiverse/wx-cli)（当前 **private**）。
++源码仓库：[lichen-zeng/welink](https://github.com/lichen-zeng/welink)（当前 **private**）。
+
+@@ -43,6 +43,6 @@
+ ```bash
+-git clone git@github.com:botiverse/wx-cli.git && cd wx-cli
++git clone git@github.com:lichen-zeng/welink.git && cd welink
+ cargo build --release
+-mkdir -p ~/.local/bin && cp target/release/wx ~/.local/bin/wx
+-wx --version
++mkdir -p ~/.local/bin && cp target/release/welink ~/.local/bin/welink
++welink --version
+ ```
+@@ -52,3 +52,3 @@
+ ```bash
+-cd /path/to/wx-cli && git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx
++cd /path/to/welink && git pull && cargo build --release && cp target/release/welink ~/.local/bin/welink
+ ```
+@@ -57,3 +57,3 @@
+
+-- 有 `gh` 权限时：`gh release download -R botiverse/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx`
++- 有 `gh` 权限时：`gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink`
+ - **不要**依赖公开 npm `@jackwener/wx-cli`（registry 上可能是旧版本）
+@@ -117,23 +117,23 @@
+ # 最近 20 个会话
+-wx sessions
++welink sessions
+
+ # 有未读消息的会话
+-wx unread
++welink unread
+
+ # 只看真人（私聊 + 群聊）的未读，过滤公众号与折叠入口
+-wx unread --filter private,group
++welink unread --filter private,group
+
+ # 上次检查后的新消息（增量）
+-wx new-messages
+-wx new-messages --json          # JSON 输出，适合 agent 解析
++welink new-messages
++welink new-messages --json          # JSON 输出，适合 agent 解析
+
+ # 聊天记录（支持昵称/备注名）
+-wx history "张三"
+-wx history "张三" -n 2000
+-wx history "AI群" --since 2026-04-01 --until 2026-04-15 -n 100
++welink history "张三"
++welink history "张三" -n 2000
++welink history "AI群" --since 2026-04-01 --until 2026-04-15 -n 100
+
+ # 全库搜索
+-wx search "关键词"
+-wx search "关键词" -n 500
+-wx search "会议" --in "工作群" --since 2026-01-01
++welink search "关键词"
++welink search "关键词" -n 500
++welink search "会议" --in "工作群" --since 2026-01-01
+ ```
+@@ -151,3 +151,3 @@
+
+-`wx unread --filter` 支持 `private` / `group` / `official` / `folded` / `all`，逗号分隔多选。默认 `all`。
++`welink unread --filter` 支持 `private` / `group` / `official` / `folded` / `all`，逗号分隔多选。默认 `all`。
+
+@@ -193,10 +193,10 @@
+ # 联系人列表 / 搜索
+-wx contacts
+-wx contacts --query "李"
++welink contacts
++welink contacts --query "李"
+
+ # 群成员列表
+-wx members "AI交流群"
++welink members "AI交流群"
+ ```
+
+-`wx members --json` 每个成员包含：
++`welink members --json` 每个成员包含：
+
+@@ -216,13 +216,13 @@
+ # 1) 互动通知（点赞 / 评论，默认仅未读）
+-wx sns-notifications
+-wx sns-notifications --include-read --since 2026-04-01 -n 100
++welink sns-notifications
++welink sns-notifications --include-read --since 2026-04-01 -n 100
+
+ # 2) 时间线：浏览本地缓存的朋友圈帖子
+-wx sns-feed                                    # 近 20 条
+-wx sns-feed --user "张三"                      # 只看某人
+-wx sns-feed --since 2026-04-01 --until 2026-04-18 -n 100
++welink sns-feed                                    # 近 20 条
++welink sns-feed --user "张三"                      # 只看某人
++welink sns-feed --since 2026-04-01 --until 2026-04-18 -n 100
+
+ # 3) 全文搜索：在正文里找关键词
+-wx sns-search "关键词"
+-wx sns-search "婚礼" --user "李四" --since 2023-01-01 -n 50
++welink sns-search "关键词"
++welink sns-search "婚礼" --user "李四" --since 2023-01-01 -n 50
+ ```
+@@ -242,19 +242,19 @@
+ # 最近 50 篇（默认）
+-wx biz-articles
++welink biz-articles
+
+ # 更多
+-wx biz-articles -n 200
++welink biz-articles -n 200
+
+ # 限定公众号（名称模糊匹配 display name / username）
+-wx biz-articles --account "返朴"
++welink biz-articles --account "返朴"
+
+ # 时间范围（YYYY-MM-DD，发布时间，非接收时间）
+-wx biz-articles --since 2026-05-01 --until 2026-05-10
++welink biz-articles --since 2026-05-01 --until 2026-05-10
+
+ # 仅有未读消息的公众号，每号取最新 1 篇（适合"今天有什么新推送"扫描）
+-wx biz-articles --unread
+-wx biz-articles --unread --account "Datawhale"   # 与 --account 取交集
++welink biz-articles --unread
++welink biz-articles --unread --account "Datawhale"   # 与 --account 取交集
+
+ # 下游消费：拿 URL 做内容抓取
+-wx biz-articles --since 2026-05-10 --json | jq '.[].url'
++welink biz-articles --since 2026-05-10 --json | jq '.[].url'
+ ```
+@@ -295,13 +295,13 @@
+ # 全部收藏
+-wx favorites
++welink favorites
+
+ # 按类型筛选：text / image / article / card / video
+-wx favorites --type image
++welink favorites --type image
+
+ # 搜索收藏内容
+-wx favorites --query "关键词"
++welink favorites --query "关键词"
+
+ # 聊天统计（发言人、消息类型、活跃时段）
+-wx stats "AI群"
+-wx stats "AI群" --since 2026-01-01
++welink stats "AI群"
++welink stats "AI群" --since 2026-01-01
+ ```
+@@ -312,7 +312,7 @@
+ # 导出为 Markdown（默认）
+-wx export "张三" --format markdown -o chat.md
+-wx export "张三" -n 2000 --format markdown -o chat.md
++welink export "张三" --format markdown -o chat.md
++welink export "张三" -n 2000 --format markdown -o chat.md
+
+ # 导出为 JSON
+-wx export "AI群" --since 2026-01-01 --format json -o chat.json
++welink export "AI群" --since 2026-01-01 --format json -o chat.json
+ ```
+@@ -322,5 +322,5 @@
+ ```bash
+-wx daemon status
+-wx daemon stop
+-wx daemon logs --follow
++welink daemon status
++welink daemon stop
++welink daemon logs --follow
+ ```
+@@ -334,11 +334,11 @@
+ ```bash
+-wx sessions --json
+-wx new-messages --json
+-wx search "关键词" --json | jq '.results[0]'
+-wx history "张三" --json -n 50 | jq '.messages[0]'
+-wx history "张三" --json | jq '.meta'
+-wx history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
++welink sessions --json
++welink new-messages --json
++welink search "关键词" --json | jq '.results[0]'
++welink history "张三" --json -n 50 | jq '.messages[0]'
++welink history "张三" --json | jq '.meta'
++welink history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
+ ```
+
+-CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确名称时，先用 `wx contacts --query` 搜索。
++CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确名称时，先用 `welink contacts --query` 搜索。
+
+@@ -349,3 +349,3 @@
+ ```
+-~/.wx-cli/
++~/.welink/
+ ├── config.json       # 配置
+diff --git a/install.ps1 b/install.ps1
+index 8d62dd7..ec55643 100644
+--- a/install.ps1
++++ b/install.ps1
+@@ -1,3 +1,3 @@
+-# wx-cli Windows installer
+-# Run with: irm https://raw.githubusercontent.com/botiverse/wx-cli/main/install.ps1 | iex
++# welink Windows installer
++# Run with: irm https://raw.githubusercontent.com/lichen-zeng/welink/main/install.ps1 | iex
+
+@@ -5,6 +5,6 @@
+
+-$Repo    = "botiverse/wx-cli"
+-$BinName = "wx.exe"
+-$Asset   = "wx-windows-x86_64.exe"
+-$InstallDir = "$env:LOCALAPPDATA\wx-cli"
++$Repo    = "lichen-zeng/welink"
++$BinName = "welink.exe"
++$Asset   = "welink-windows-x86_64.exe"
++$InstallDir = "$env:LOCALAPPDATA\welink"
+
+@@ -24,3 +24,3 @@
+ $Url = "https://github.com/$Repo/releases/download/$Tag/$Asset"
+-$TmpFile = Join-Path $env:TEMP "wx-cli-download.exe"
++$TmpFile = Join-Path $env:TEMP "welink-download.exe"
+
+diff --git a/install.sh b/install.sh
+index 6abf31f..d73a322 100644
+--- a/install.sh
++++ b/install.sh
+@@ -3,4 +3,4 @@
+
+-REPO="botiverse/wx-cli"
+-BIN_NAME="wx"
++REPO="lichen-zeng/welink"
++BIN_NAME="welink"
+ INSTALL_DIR="/usr/local/bin"
+@@ -12,6 +12,6 @@
+ case "${OS}-${ARCH}" in
+-  Darwin-arm64)   ASSET="wx-macos-arm64" ;;
+-  Darwin-x86_64)  ASSET="wx-macos-x86_64" ;;
+-  Linux-x86_64)   ASSET="wx-linux-x86_64" ;;
+-  Linux-aarch64)  ASSET="wx-linux-arm64" ;;
++  Darwin-arm64)   ASSET="welink-macos-arm64" ;;
++  Darwin-x86_64)  ASSET="welink-macos-x86_64" ;;
++  Linux-x86_64)   ASSET="welink-linux-x86_64" ;;
++  Linux-aarch64)  ASSET="welink-linux-arm64" ;;
+   *)
+diff --git a/npm/platforms/darwin-arm64/package.json b/npm/platforms/darwin-arm64/package.json
+index 49ab4e8..04d1172 100644
+--- a/npm/platforms/darwin-arm64/package.json
++++ b/npm/platforms/darwin-arm64/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "name": "@jackwener/wx-cli-darwin-arm64",
+-  "version": "0.6.4",
+-  "description": "wx-cli binary for macOS arm64",
++  "name": "@lichen-zeng/welink-darwin-arm64",
++  "version": "0.2.0-dev.1",
++  "description": "welink binary for macOS arm64",
+   "os": [
+diff --git a/npm/platforms/darwin-x64/package.json b/npm/platforms/darwin-x64/package.json
+index 15d7749..f1cf4ea 100644
+--- a/npm/platforms/darwin-x64/package.json
++++ b/npm/platforms/darwin-x64/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "name": "@jackwener/wx-cli-darwin-x64",
+-  "version": "0.6.4",
+-  "description": "wx-cli binary for macOS x64",
++  "name": "@lichen-zeng/welink-darwin-x64",
++  "version": "0.2.0-dev.1",
++  "description": "welink binary for macOS x64",
+   "os": [
+diff --git a/npm/platforms/linux-arm64/package.json b/npm/platforms/linux-arm64/package.json
+index e18b332..854d17e 100644
+--- a/npm/platforms/linux-arm64/package.json
++++ b/npm/platforms/linux-arm64/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "name": "@jackwener/wx-cli-linux-arm64",
+-  "version": "0.6.4",
+-  "description": "wx-cli binary for Linux arm64",
++  "name": "@lichen-zeng/welink-linux-arm64",
++  "version": "0.2.0-dev.1",
++  "description": "welink binary for Linux arm64",
+   "os": [
+diff --git a/npm/platforms/linux-x64/package.json b/npm/platforms/linux-x64/package.json
+index 8488aac..d500498 100644
+--- a/npm/platforms/linux-x64/package.json
++++ b/npm/platforms/linux-x64/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "name": "@jackwener/wx-cli-linux-x64",
+-  "version": "0.6.4",
+-  "description": "wx-cli binary for Linux x64",
++  "name": "@lichen-zeng/welink-linux-x64",
++  "version": "0.2.0-dev.1",
++  "description": "welink binary for Linux x64",
+   "os": [
+diff --git a/npm/platforms/win32-x64/package.json b/npm/platforms/win32-x64/package.json
+index 552f4da..ebc66ef 100644
+--- a/npm/platforms/win32-x64/package.json
++++ b/npm/platforms/win32-x64/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "name": "@jackwener/wx-cli-win32-x64",
+-  "version": "0.6.4",
+-  "description": "wx-cli binary for Windows x64",
++  "name": "@lichen-zeng/welink-win32-x64",
++  "version": "0.2.0-dev.1",
++  "description": "welink binary for Windows x64",
+   "os": [
+diff --git a/npm/wx-cli/bin/wx.js b/npm/welink/bin/welink.js
+similarity index 56%
+rename from npm/wx-cli/bin/wx.js
+rename to npm/welink/bin/welink.js
+index 40a8427..06afab5 100644
+--- a/npm/wx-cli/bin/wx.js
++++ b/npm/welink/bin/welink.js
+@@ -8,7 +8,7 @@
+ const PLATFORM_PACKAGES = {
+-  'darwin-arm64': '@jackwener/wx-cli-darwin-arm64',
+-  'darwin-x64':   '@jackwener/wx-cli-darwin-x64',
+-  'linux-x64':    '@jackwener/wx-cli-linux-x64',
+-  'linux-arm64':  '@jackwener/wx-cli-linux-arm64',
+-  'win32-x64':    '@jackwener/wx-cli-win32-x64',
++  'darwin-arm64': '@lichen-zeng/welink-darwin-arm64',
++  'darwin-x64':   '@lichen-zeng/welink-darwin-x64',
++  'linux-x64':    '@lichen-zeng/welink-linux-x64',
++  'linux-arm64':  '@lichen-zeng/welink-linux-arm64',
++  'win32-x64':    '@lichen-zeng/welink-win32-x64',
+ };
+@@ -19,4 +19,4 @@
+ function getBinaryPath() {
+-  if (process.env.WX_CLI_BINARY) {
+-    return process.env.WX_CLI_BINARY;
++  if (process.env.WELINK_CLI_BINARY) {
++    return process.env.WELINK_CLI_BINARY;
+   }
+@@ -25,3 +25,3 @@
+   if (!pkg) {
+-    console.error(`wx-cli: unsupported platform ${platformKey}`);
++    console.error(`welink: unsupported platform ${platformKey}`);
+     process.exit(1);
+@@ -30,3 +30,3 @@
+   try {
+-    return require.resolve(`${pkg}/bin/wx${ext}`);
++    return require.resolve(`${pkg}/bin/welink${ext}`);
+   } catch {
+@@ -34,3 +34,3 @@
+       path.dirname(require.resolve(`${pkg}/package.json`)),
+-      `bin/wx${ext}`
++      `bin/welink${ext}`
+     );
+@@ -39,4 +39,4 @@
+
+-  console.error(`wx-cli: binary not found for ${platformKey}`);
+-  console.error('Try: npm install -g @jackwener/wx-cli');
++  console.error(`welink: binary not found for ${platformKey}`);
++  console.error('Try: npm install -g @lichen-zeng/welink');
+   process.exit(1);
+diff --git a/npm/wx-cli/install.js b/npm/welink/install.js
+similarity index 46%
+rename from npm/wx-cli/install.js
+rename to npm/welink/install.js
+index 9ed9832..14afbf0 100644
+--- a/npm/wx-cli/install.js
++++ b/npm/welink/install.js
+@@ -6,7 +6,7 @@
+ const PLATFORM_PACKAGES = {
+-  'darwin-arm64': '@jackwener/wx-cli-darwin-arm64',
+-  'darwin-x64':   '@jackwener/wx-cli-darwin-x64',
+-  'linux-x64':    '@jackwener/wx-cli-linux-x64',
+-  'linux-arm64':  '@jackwener/wx-cli-linux-arm64',
+-  'win32-x64':    '@jackwener/wx-cli-win32-x64',
++  'darwin-arm64': '@lichen-zeng/welink-darwin-arm64',
++  'darwin-x64':   '@lichen-zeng/welink-darwin-x64',
++  'linux-x64':    '@lichen-zeng/welink-linux-x64',
++  'linux-arm64':  '@lichen-zeng/welink-linux-arm64',
++  'win32-x64':    '@lichen-zeng/welink-win32-x64',
+ };
+@@ -17,3 +17,3 @@
+ if (!pkg) {
+-  console.log(`wx-cli: no binary for ${platformKey}, skipping`);
++  console.log(`welink: no binary for ${platformKey}, skipping`);
+   process.exit(0);
+@@ -24,3 +24,3 @@
+ try {
+-  const binaryPath = require.resolve(`${pkg}/bin/wx${ext}`);
++  const binaryPath = require.resolve(`${pkg}/bin/welink${ext}`);
+   if (process.platform !== 'win32') {
+@@ -29,3 +29,3 @@
+ } catch {
+-  console.log(`wx-cli: platform package ${pkg} not installed`);
++  console.log(`welink: platform package ${pkg} not installed`);
+ }
+diff --git a/npm/wx-cli/package.json b/npm/welink/package.json
+similarity index 55%
+rename from npm/wx-cli/package.json
+rename to npm/welink/package.json
+index da92cf1..3109ddf 100644
+--- a/npm/wx-cli/package.json
++++ b/npm/welink/package.json
+@@ -1,7 +1,7 @@
+ {
+-  "name": "@jackwener/wx-cli",
+-  "version": "0.6.4",
++  "name": "@lichen-zeng/welink",
++  "version": "0.2.0-dev.1",
+   "description": "Query your local WeChat data from the command line. Designed for LLM agent tool calls.",
+   "bin": {
+-    "wx": "bin/wx.js"
++    "welink": "bin/welink.js"
+   },
+@@ -15,7 +15,7 @@
+   "optionalDependencies": {
+-    "@jackwener/wx-cli-darwin-arm64": "0.6.4",
+-    "@jackwener/wx-cli-darwin-x64": "0.6.4",
+-    "@jackwener/wx-cli-linux-x64": "0.6.4",
+-    "@jackwener/wx-cli-linux-arm64": "0.6.4",
+-    "@jackwener/wx-cli-win32-x64": "0.6.4"
++    "@lichen-zeng/welink-darwin-arm64": "0.2.0-dev.1",
++    "@lichen-zeng/welink-darwin-x64": "0.2.0-dev.1",
++    "@lichen-zeng/welink-linux-x64": "0.2.0-dev.1",
++    "@lichen-zeng/welink-linux-arm64": "0.2.0-dev.1",
++    "@lichen-zeng/welink-win32-x64": "0.2.0-dev.1"
+   },
+@@ -27,3 +27,3 @@
+     "cli",
+-    "wx",
++    "welink",
+     "llm",
+@@ -36,3 +36,3 @@
+     "type": "git",
+-    "url": "https://github.com/botiverse/wx-cli"
++    "url": "https://github.com/lichen-zeng/welink"
+   },
+diff --git a/src/attachment/resolver.rs b/src/attachment/resolver.rs
+index 8db4f41..3938a2e 100644
+--- a/src/attachment/resolver.rs
++++ b/src/attachment/resolver.rs
+@@ -36,3 +36,3 @@
+ /// 仅 schema lookup（不去找本地 .dat）。
+-/// 用于 `wx attachments` 列表时填 `md5` 字段——文件可能根本不在本地。
++/// 用于 `welink attachments` 列表时填 `md5` 字段——文件可能根本不在本地。
+ #[derive(Debug, Clone)]
+@@ -434,3 +434,3 @@
+             .as_nanos();
+-        let p = std::env::temp_dir().join(format!("wx-cli-attach-test-{}-{}", pid, nanos));
++        let p = std::env::temp_dir().join(format!("welink-attach-test-{}-{}", pid, nanos));
+         std::fs::create_dir_all(&p).unwrap();
+diff --git a/src/cli/attachments.rs b/src/cli/attachments.rs
+index 87e4434..ab905b3 100644
+--- a/src/cli/attachments.rs
++++ b/src/cli/attachments.rs
+@@ -7,3 +7,3 @@
+
+-/// `wx attachments` — 列出指定会话的附件消息（默认 image，可多选）。
++/// `welink attachments` — 列出指定会话的附件消息（默认 image，可多选）。
+ ///
+diff --git a/src/cli/daemon_cmd.rs b/src/cli/daemon_cmd.rs
+index ded6827..ee4972d 100644
+--- a/src/cli/daemon_cmd.rs
++++ b/src/cli/daemon_cmd.rs
+@@ -25,5 +25,5 @@
+             .unwrap_or_else(|_| "?".into());
+-        println!("wx-daemon 运行中 (PID {})", pid);
++        println!("welink-daemon 运行中 (PID {})", pid);
+     } else {
+-        println!("wx-daemon 未运行");
++        println!("welink-daemon 未运行");
+     }
+@@ -39,3 +39,3 @@
+     transport::stop_daemon()?;
+-    println!("已停止 wx-daemon");
++    println!("已停止 welink-daemon");
+     Ok(())
+diff --git a/src/cli/doctor.rs b/src/cli/doctor.rs
+index b703375..57f652e 100644
+--- a/src/cli/doctor.rs
++++ b/src/cli/doctor.rs
+@@ -295,3 +295,3 @@
+             {
+-                "运行中（\\\\.\\pipe\\wx-cli-daemon）".to_string()
++                "运行中（\\\\.\\pipe\\welink-daemon）".to_string()
+             }
+@@ -302,5 +302,5 @@
+         } else {
+-            "未运行（任意 wx 查询会自动启动）".into()
++            "未运行（任意 welink 查询会自动启动）".into()
+         },
+-        fix: Some("运行任意 wx 查询（如 wx sessions）自动拉起 daemon".into()),
++        fix: Some("运行任意 welink 查询（如 welink sessions）自动拉起 daemon".into()),
+     });
+diff --git a/src/cli/mod.rs b/src/cli/mod.rs
+index 9855223..d74e8cc 100644
+--- a/src/cli/mod.rs
++++ b/src/cli/mod.rs
+@@ -40,5 +40,5 @@
+
+-/// wx — 微信本地数据 CLI
++/// 微令 · WeLink — 微信本地数据 CLI
+ #[derive(Parser)]
+-#[command(name = "wx", version = env!("CARGO_PKG_VERSION"), about = "wx — 微信本地数据 CLI")]
++#[command(name = "welink", version = env!("CARGO_PKG_VERSION"), about = "微令 · WeLink — 微信本地数据 CLI")]
+ pub struct Cli {
+@@ -320,3 +320,3 @@
+     Extract {
+-        /// 由 `wx attachments` 输出的不透明 ID（base64url 字符串）
++        /// 由 `welink attachments` 输出的不透明 ID（base64url 字符串）
+         attachment_id: String,
+@@ -332,3 +332,3 @@
+     },
+-    /// 管理 wx-daemon
++    /// 管理 welink-daemon
+     Daemon {
+@@ -698,3 +698,3 @@
+         for ty in ["appmsg", "card", "revoke", "49", "link", "text"] {
+-            let cli = Cli::try_parse_from(["wx", "history", "someone", "--type", ty])
++            let cli = Cli::try_parse_from(["welink", "history", "someone", "--type", ty])
+                 .unwrap_or_else(|e| panic!("--type {ty} must parse: {e}"));
+@@ -711,3 +711,3 @@
+     fn search_and_timeline_accept_appmsg() {
+-        let s = Cli::try_parse_from(["wx", "search", "kw", "--type", "appmsg"])
++        let s = Cli::try_parse_from(["welink", "search", "kw", "--type", "appmsg"])
+             .expect("search --type appmsg");
+@@ -719,3 +719,3 @@
+         }
+-        let t = Cli::try_parse_from(["wx", "timeline", "--type", "57"]).expect("timeline --type 57");
++        let t = Cli::try_parse_from(["welink", "timeline", "--type", "57"]).expect("timeline --type 57");
+         match t.command {
+@@ -730,3 +730,3 @@
+     fn clap_rejects_unknown_type_before_dispatch() {
+-        let err = match Cli::try_parse_from(["wx", "history", "x", "--type", "nope"]) {
++        let err = match Cli::try_parse_from(["welink", "history", "x", "--type", "nope"]) {
+             Ok(_) => panic!("unknown --type must fail at clap parse"),
+diff --git a/src/cli/output.rs b/src/cli/output.rs
+index 50de002..d0d926e 100644
+--- a/src/cli/output.rs
++++ b/src/cli/output.rs
+@@ -44,3 +44,3 @@
+     for line in warning_lines(data) {
+-        eprintln!("[wx] 警告：{}", line);
++        eprintln!("[welink] 警告：{}", line);
+     }
+@@ -103,3 +103,3 @@
+             .into_iter()
+-            .map(|line| format!("[wx] 警告：{}", line))
++            .map(|line| format!("[welink] 警告：{}", line))
+             .collect::<Vec<_>>()
+diff --git a/src/cli/timeline.rs b/src/cli/timeline.rs
+index 27adc64..9f6d11f 100644
+--- a/src/cli/timeline.rs
++++ b/src/cli/timeline.rs
+@@ -1,2 +1,2 @@
+-//! `wx timeline` — 跨会话按时间拉取消息
++//! `welink timeline` — 跨会话按时间拉取消息
+
+diff --git a/src/cli/transport.rs b/src/cli/transport.rs
+index e106770..07dd905 100644
+--- a/src/cli/transport.rs
++++ b/src/cli/transport.rs
+@@ -45,3 +45,3 @@
+     }
+-    eprintln!("启动 wx-daemon...");
++    eprintln!("启动 welink-daemon...");
+     start_daemon()?;
+@@ -61,3 +61,3 @@
+                 bail!(
+-                    "daemon 正在运行，但 {} 指向的 PID {} 无法确认属于当前 wx-daemon",
++                    "daemon 正在运行，但 {} 指向的 PID {} 无法确认属于当前 welink-daemon",
+                     pid_path.display(),
+@@ -83,3 +83,3 @@
+
+-/// 启动 daemon 前检查 `~/.wx-cli/` 可写，给出比"超时"更明确的错误。
++/// 启动 daemon 前检查 `~/.welink/` 可写，给出比"超时"更明确的错误。
+ ///
+@@ -116,3 +116,3 @@
+
+-/// 启动 daemon 进程（自身二进制，设置 WX_DAEMON_MODE=1）
++/// 启动 daemon 进程（自身二进制，设置 WELINK_DAEMON_MODE=1）
+ fn start_daemon() -> Result<()> {
+@@ -120,3 +120,3 @@
+
+-    // 预检：当前用户是否能写 ~/.wx-cli/。如果不能，给出可操作的错误信息，
++    // 预检：当前用户是否能写 ~/.welink/。如果不能，给出可操作的错误信息，
+     // 而不是 spawn 一个注定失败的 daemon 然后长时间超时。
+@@ -129,3 +129,3 @@
+         use std::os::unix::process::CommandExt;
+-        // 日志文件：~/.wx-cli/daemon.log
++        // 日志文件：~/.welink/daemon.log
+         let log_path = config::log_path();
+@@ -143,3 +143,3 @@
+         let mut cmd = std::process::Command::new(&exe);
+-        cmd.env("WX_DAEMON_MODE", "1")
++        cmd.env("WELINK_DAEMON_MODE", "1")
+             .stdin(std::process::Stdio::null())
+@@ -172,3 +172,3 @@
+         child = std::process::Command::new(&exe)
+-            .env("WX_DAEMON_MODE", "1")
++            .env("WELINK_DAEMON_MODE", "1")
+             .stdin(std::process::Stdio::null())
+@@ -194,3 +194,3 @@
+             hinted = true;
+-            eprintln!("等待 wx-daemon 就绪（首次冷启动需解密数据库，可能耗时 1-2 分钟）…");
++            eprintln!("等待 welink-daemon 就绪（首次冷启动需解密数据库，可能耗时 1-2 分钟）…");
+         }
+@@ -221,3 +221,3 @@
+     bail!(
+-        "wx-daemon 启动超时（>{}s）\n请查看日志: {}",
++        "welink-daemon 启动超时（>{}s）\n请查看日志: {}",
+         STARTUP_TIMEOUT_SECS,
+@@ -291,3 +291,3 @@
+
+-    let name = "wx-cli-daemon".to_ns_name::<GenericNamespaced>()?;
++    let name = "welink-daemon".to_ns_name::<GenericNamespaced>()?;
+     let stream = Stream::connect(name)?;
+@@ -502,3 +502,3 @@
+
+-    let name = "wx-cli-daemon"
++    let name = "welink-daemon"
+         .to_ns_name::<GenericNamespaced>()
+diff --git a/src/cli/watch.rs b/src/cli/watch.rs
+index d8948ab..6ef5b85 100644
+--- a/src/cli/watch.rs
++++ b/src/cli/watch.rs
+@@ -1,2 +1,2 @@
+-//! `wx watch` — 轮询 session 变更并打印新消息事件
++//! `welink watch` — 轮询 session 变更并打印新消息事件
+
+diff --git a/src/config.rs b/src/config.rs
+index 3e73bca..27719d8 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -36,3 +36,3 @@
+
+-/// 从当前工作目录 / <exe_dir> / $HOME/.wx-cli 加载配置
++/// 从当前工作目录 / <exe_dir> / $HOME/.welink 加载配置
+ pub fn load_config() -> Result<Config> {
+@@ -142,3 +142,3 @@
+ fn home_config_path(home_dir: &Path) -> PathBuf {
+-    home_dir.join(".wx-cli").join("config.json")
++    home_dir.join(".welink").join("config.json")
+ }
+@@ -146,3 +146,3 @@
+ pub fn cli_dir() -> PathBuf {
+-    cli_home_dir().join(".wx-cli")
++    cli_home_dir().join(".welink")
+ }
+@@ -450,3 +450,3 @@
+         let unique = format!(
+-            "wx-cli-config-test-{}-{}-{}",
++            "welink-config-test-{}-{}-{}",
+             name,
+@@ -482,3 +482,3 @@
+         fs::write(config_path_in_dir(&exe), "{}").unwrap();
+-        fs::create_dir_all(home.join(".wx-cli")).unwrap();
++        fs::create_dir_all(home.join(".welink")).unwrap();
+         fs::write(home_config_path(&home), "{}").unwrap();
+diff --git a/src/daemon/cache.rs b/src/daemon/cache.rs
+index 5d1834a..31ca9be 100644
+--- a/src/daemon/cache.rs
++++ b/src/daemon/cache.rs
+@@ -677,3 +677,3 @@
+             .as_nanos();
+-        let p = std::env::temp_dir().join(format!("wx-cli-cache-test-{}-{}-{}", tag, pid, nanos));
++        let p = std::env::temp_dir().join(format!("welink-cache-test-{}-{}-{}", tag, pid, nanos));
+         std::fs::create_dir_all(&p).unwrap();
+diff --git a/src/daemon/meta.rs b/src/daemon/meta.rs
+index 5b3feeb..a56e38e 100644
+--- a/src/daemon/meta.rs
++++ b/src/daemon/meta.rs
+@@ -264,3 +264,3 @@
+             .as_nanos();
+-        let p = std::env::temp_dir().join(format!("wx-cli-meta-test-{}-{}", pid, nanos));
++        let p = std::env::temp_dir().join(format!("welink-meta-test-{}-{}", pid, nanos));
+         std::fs::create_dir_all(&p).unwrap();
+diff --git a/src/daemon/mod.rs b/src/daemon/mod.rs
+index a12a75c..1d6477a 100644
+--- a/src/daemon/mod.rs
++++ b/src/daemon/mod.rs
+@@ -47,3 +47,3 @@
+ ///
+-/// 当 WX_DAEMON_MODE 环境变量设置时，main() 调用此函数
++/// 当 WELINK_DAEMON_MODE 环境变量设置时，main() 调用此函数
+ pub fn run() {
+@@ -66,3 +66,3 @@
+     if !acquire_singleton_lock() {
+-        eprintln!("[daemon] 已有另一个 wx-daemon 实例正在启动/运行，本实例退出");
++        eprintln!("[daemon] 已有另一个 welink-daemon 实例正在启动/运行，本实例退出");
+         std::process::exit(0);
+@@ -70,3 +70,3 @@
+
+-    // 提前写 pid 文件：让 `wx daemon stop` 在预热阶段也能找到并停止本进程
++    // 提前写 pid 文件：让 `welink daemon stop` 在预热阶段也能找到并停止本进程
+     write_pid_file_early(pid);
+@@ -76,3 +76,3 @@
+
+-    eprintln!("[daemon] wx-daemon 启动 (PID {})", pid);
++    eprintln!("[daemon] welink-daemon 启动 (PID {})", pid);
+
+@@ -151,3 +151,3 @@
+     eprintln!(
+-        "[wx] 警告：磁盘上发现 daemon 不认识的分片 {}，结果可能不完整；{}",
++        "[welink] 警告：磁盘上发现 daemon 不认识的分片 {}，结果可能不完整；{}",
+         missing.join(", "),
+@@ -314,3 +314,3 @@
+
+-/// 预热阶段就写 pid 文件，让 `wx daemon stop` 不必等 socket bind 完成。
++/// 预热阶段就写 pid 文件，让 `welink daemon stop` 不必等 socket bind 完成。
+ fn write_pid_file_early(pid: u32) {
+diff --git a/src/daemon/query.rs b/src/daemon/query.rs
+index 323227f..9585985 100644
+--- a/src/daemon/query.rs
++++ b/src/daemon/query.rs
+@@ -1222,3 +1222,3 @@
+ /// 折叠入口（`brandsessionholder` / `@placeholder_foldgroup`）以及微信内部 `@xxx` 系统账号。
+-/// 这些都不应该出现在 `wx contacts` 输出里，统一走 `chat_type_of` 这条同样的真相判定。
++/// 这些都不应该出现在 `welink contacts` 输出里，统一走 `chat_type_of` 这条同样的真相判定。
+ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Result<Value> {
+@@ -3245,3 +3245,3 @@
+         let unique = format!(
+-            "wx-cli-{}-{}-{}.db",
++            "welink-{}-{}-{}.db",
+             name,
+@@ -3868,3 +3868,3 @@
+     //          fallback_ts 导致后续每次都回扫 24h。窗口会随调用次数 + 时间累积扩大，
+-    //          性能持续衰退。代价：首次 + 被截断会话的老消息看不到，需走 `wx history`。
++    //          性能持续衰退。代价：首次 + 被截断会话的老消息看不到，需走 `welink history`。
+     //    - 变化且有消息返回：advance 到该会话在结果中的最大 timestamp（增量 fetch 标准语义）
+diff --git a/src/daemon/server.rs b/src/daemon/server.rs
+index 22d0cb9..f3a01e7 100644
+--- a/src/daemon/server.rs
++++ b/src/daemon/server.rs
+@@ -87,4 +87,4 @@
+     // interprocess 的 GenericNamespaced 在 Windows 上会自动拼接 `\\.\pipe\` 前缀，
+-    // 这里必须传相对名；client 端用 `\\.\pipe\wx-cli-daemon` 直接打开可以对上
+-    let name = "wx-cli-daemon".to_ns_name::<GenericNamespaced>()?;
++    // 这里必须传相对名；client 端用 `\\.\pipe\welink-daemon` 直接打开可以对上
++    let name = "welink-daemon".to_ns_name::<GenericNamespaced>()?;
+     let opts = ListenerOptions::new().name(name);
+@@ -92,3 +92,3 @@
+
+-    eprintln!("[server] 监听 \\\\.\\pipe\\wx-cli-daemon");
++    eprintln!("[server] 监听 \\\\.\\pipe\\welink-daemon");
+
+diff --git a/src/daemon/shard_meta.rs b/src/daemon/shard_meta.rs
+index 783ccf9..c7fb32f 100644
+--- a/src/daemon/shard_meta.rs
++++ b/src/daemon/shard_meta.rs
+@@ -2,3 +2,3 @@
+ //!
+-//! 持久化到 `~/.wx-cli/shard-meta.json`。
++//! 持久化到 `~/.welink/shard-meta.json`。
+ //! **按 talker 表（Msg_<md5>）分别记录 min/max**，避免用 A 会话的时间窗错误跳过仍含 B 会话消息的分片。
+diff --git a/src/main.rs b/src/main.rs
+index e6385fa..597894a 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -9,3 +9,3 @@
+ fn main() {
+-    if std::env::var("WX_DAEMON_MODE").is_ok() {
++    if std::env::var("WELINK_DAEMON_MODE").is_ok() {
+         daemon::run();
