@@ -26,6 +26,20 @@ pub struct Selection {
     /// 传入同条件同方向上次返回的 next_cursor
     #[arg(long, conflicts_with = "offset")]
     pub cursor: Option<String>,
+    #[command(flatten)]
+    pub filters: Filters,
+    #[arg(skip)]
+    pub as_of: Option<i64>,
+}
+
+/// One set of message filters for search, history, timeline, export and stats.
+#[derive(Args, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Filters {
+    /// 消息类型 text/image/voice/video/card/sticker/location/link/file/quote/forward/miniprogram/appmsg/call/system/revoke 或数字
+    #[arg(long = "type", value_name = "TYPE")]
+    pub msg_type: Option<MessageType>,
+
     /// 只看指定发送者的账号 ID，可重复
     #[arg(long, value_name = "ID")]
     pub sender: Vec<String>,
@@ -111,6 +125,95 @@ impl Privacy {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageType {
+    Base(u32),
+    Link,
+    File,
+    Quote,
+    Forward,
+    Miniprogram,
+}
+
+impl MessageType {
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Base(n) => i64::from(n),
+            _ => 49,
+        }
+    }
+    pub fn app_kind(sub: i64) -> Option<Self> {
+        Some(match sub {
+            5 => Self::Link,
+            6 => Self::File,
+            19 => Self::Forward,
+            57 => Self::Quote,
+            33 | 36 | 44 => Self::Miniprogram,
+            _ => return None,
+        })
+    }
+}
+
+impl std::str::FromStr for MessageType {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        Ok(match s {
+            "link" => Self::Link,
+            "file" => Self::File,
+            "quote" => Self::Quote,
+            "forward" => Self::Forward,
+            "miniprogram" => Self::Miniprogram,
+            _ => Self::Base(match s {
+                "text" => 1,
+                "image" => 3,
+                "voice" => 34,
+                "video" => 43,
+                "card" => 42,
+                "sticker" => 47,
+                "location" => 48,
+                "appmsg" => 49,
+                "call" => 50,
+                "system" => 10000,
+                "revoke" => 10002,
+                v => v
+                    .strip_prefix("type_")
+                    .unwrap_or(v)
+                    .parse::<u32>()
+                    .map_err(|_| format!("未知消息类型 '{v}'"))?,
+            }),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Bucket {
+    Day,
+    Week,
+    Month,
+}
+
+// A cursor carries the reference second used to resolve relative time filters.
+// The daemon still checks the normalized filters and order before continuing.
+#[derive(Serialize, Deserialize)]
+pub struct Cursor<T> {
+    pub order: Order,
+    pub key: T,
+    pub filter: String,
+    pub as_of: Option<i64>,
+}
+
+pub fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T> {
+    use anyhow::Context;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    ensure!(raw.len() <= 4096, "游标或消息位置过长");
+    let buf = URL_SAFE_NO_PAD
+        .decode(raw)
+        .context("无效的游标或消息位置")?;
+    serde_json::from_slice(&buf).context("无效的游标或消息位置")
+}
+
 impl Position {
     pub fn anchored(&self) -> bool {
         self.around_sort_seq.is_some()
@@ -122,9 +225,22 @@ impl Position {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
-    History { chat: String, position: Position },
-    Search { keyword: String, chats: Vec<String> },
-    Timeline { chats: Vec<String> },
+    History {
+        chat: String,
+        position: Position,
+    },
+    Search {
+        keyword: String,
+        chats: Vec<String>,
+    },
+    Timeline {
+        chats: Vec<String>,
+    },
+    Stats {
+        chats: Vec<String>,
+        keyword: Option<String>,
+        bucket: Bucket,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -136,7 +252,6 @@ pub struct Scan {
     pub limit: usize,
     pub since: Option<i64>,
     pub until: Option<i64>,
-    pub msg_type: Option<i64>,
     pub count_by_chat: bool,
     pub with_meta: bool,
     pub debug_source: bool,
@@ -161,7 +276,7 @@ impl Scan {
             !matches!((self.since,self.until),(Some(a),Some(b)) if a>b),
             "起始时间晚于结束时间"
         );
-        s.privacy.validate()?;
+        s.filters.privacy.validate()?;
         ensure!(
             !self.count_by_chat
                 || (!matches!(self.scope, Scope::History { .. })
@@ -172,10 +287,29 @@ impl Scan {
             "按会话计数不能用于历史记录或与分页、排序合用"
         );
         ensure!(
-            s.sender.iter().all(|v| !v.is_empty() && v.trim() == v),
+            s.filters
+                .sender
+                .iter()
+                .all(|v| !v.is_empty() && v.trim() == v),
             "过滤 ID 不得为空"
         );
-        if let Scope::Search { keyword, .. } = &self.scope {
+        if let Scope::Stats { .. } = &self.scope {
+            ensure!(
+                self.limit <= 1000
+                    && self.offset == 0
+                    && s.cursor.is_none()
+                    && !s.all
+                    && s.order.is_none()
+                    && !self.count_by_chat,
+                "统计仅接受 1 到 1000 的 --top，不支持分页或排序"
+            );
+        }
+        if let Scope::Search { keyword, .. }
+        | Scope::Stats {
+            keyword: Some(keyword),
+            ..
+        } = &self.scope
+        {
             ensure!(!keyword.trim().is_empty(), "关键词不能为空");
         }
         if let Scope::History { position: p, .. } = &self.scope {

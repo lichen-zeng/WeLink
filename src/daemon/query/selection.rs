@@ -1,7 +1,8 @@
 //! Exact queries over authorized message tables. Unlike the fast session/FTS
 //! paths, scan every matching table and paginate only after filtering.
 use super::*;
-use crate::ipc::selection::{Order, Position, Scan, Scope};
+use crate::ipc::selection::{decode, Cursor, MessageType, Order, Position, Scan, Scope};
+mod report;
 use anyhow::{bail, ensure};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -14,13 +15,6 @@ struct Key(i64, Option<i64>, String, i64, String);
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(serde_json::to_vec(value)?))
-}
-fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T> {
-    ensure!(raw.len() <= 4096, "游标或消息位置过长");
-    let buf = URL_SAFE_NO_PAD
-        .decode(raw)
-        .context("无效的游标或消息位置")?;
-    serde_json::from_slice(&buf).context("无效的游标或消息位置")
 }
 
 pub(super) fn name(input: &str, names: &Names) -> Result<String> {
@@ -122,7 +116,7 @@ fn inspect(
         } else {
             chat_type_of(&user, names)
         };
-        let s = &q.selection;
+        let s = &q.selection.filters;
         if s.privacy.exclude_chat.iter().any(|id| table_name(id) == t)
             || (!s.chat_type.is_empty() && !s.chat_type.iter().any(|k| k == kind))
         {
@@ -201,6 +195,7 @@ struct Page {
     items: BTreeMap<Key, Value>,
     later: BTreeMap<Key, Value>,
     counts: BTreeMap<String, usize>,
+    report: report::Report,
     total: usize,
     available: usize,
     anchor: Option<Key>,
@@ -221,10 +216,6 @@ fn retain(map: &mut BTreeMap<Key, Value>, key: Key, value: Value, order: Order, 
 impl Page {
     fn add(&mut self, key: Key, q: &Scan, make: impl FnOnce() -> Value) {
         self.total += 1;
-        if q.count_by_chat {
-            *self.counts.entry(key.2.clone()).or_default() += 1;
-            return;
-        }
         let order = q.order();
         if let Some(cursor) = &self.cursor {
             if (order == Order::Asc && key <= *cursor) || (order == Order::Desc && key >= *cursor) {
@@ -273,23 +264,32 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
     };
     add("create_time>=?", q.since);
     add("create_time<=?", q.until);
-    add("(local_type & 4294967295)=?", q.msg_type);
+    add(
+        "(local_type & 4294967295)=?",
+        q.selection.filters.msg_type.map(MessageType::code),
+    );
     if let Scope::History { position: p, .. } = &q.scope {
         add("sort_seq>?", p.after_sort_seq);
         add("sort_seq<?", p.before_sort_seq);
     }
-    let sql=format!(
+    let sql = format!(
         "SELECT {},local_type,real_sender_id,message_content,WCDB_CT_message_content FROM [{}] WHERE {}",
-        t.columns(),t.name,terms.join(" AND ")
+        t.columns(), t.name, terms.join(" AND ")
     );
     let mut stmt = shard.conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
     let keyword = match &q.scope {
-        Scope::Search { keyword, .. } => Some((keyword.as_str(), keyword.to_lowercase())),
+        Scope::Search { keyword, .. }
+        | Scope::Stats {
+            keyword: Some(keyword),
+            ..
+        } => Some((keyword.as_str(), keyword.to_lowercase())),
         _ => None,
     };
     let group = t.kind == "group";
-    let s = &q.selection;
+    let reporting = matches!(q.scope, Scope::Stats { .. });
+    let mut hits = 0;
+    let s = &q.selection.filters;
     while let Some(row) = rows.next()? {
         let ty: i64 = row.get(4)?;
         let real: i64 = row.get::<_, Option<i64>>(5)?.unwrap_or_default();
@@ -318,9 +318,15 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
         {
             continue;
         }
-        let key = t.key(row, &shard.rel)?;
+        if let Some(kind) = s.msg_type {
+            if !matches!(kind, MessageType::Base(_))
+                && app_subtype(ty, &raw).and_then(MessageType::app_kind) != Some(kind)
+            {
+                continue;
+            }
+        }
         let text = if let Some((kw, low)) = &keyword {
-            let formatted = fmt_content(key.3, ty, &raw, group);
+            let formatted = fmt_content(row.get(0)?, ty, &raw, group);
             if !matches_search_text(&raw, &formatted, kw, low) {
                 continue;
             }
@@ -328,6 +334,15 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
         } else {
             None
         };
+        // Aggregates need no per-row message key, server ID, or JSON object.
+        if reporting || q.count_by_chat {
+            if reporting {
+                page.report.record(row.get(1)?, ty, &user)?;
+            }
+            hits += 1;
+            continue;
+        }
+        let key = t.key(row, &shard.rel)?;
         let server = row.get::<_, Option<i64>>(3)?.map(|v| v.to_string());
         let Key(ts, seq, _, id, _) = key;
         page.add(key, q, || {
@@ -343,6 +358,10 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
             item
         });
     }
+    if hits > 0 {
+        page.total += hits;
+        *page.counts.entry(t.user.clone()).or_default() += hits;
+    }
     Ok(())
 }
 
@@ -350,17 +369,21 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
 // verbosity may change. No keywords or other filter values are copied into it.
 fn filter_id(q: &Scan) -> Result<String> {
     use sha2::{Digest, Sha256};
-    let s = &q.selection;
-    let bytes = serde_json::to_vec(&(
-        &q.scope,
-        q.since,
-        q.until,
-        q.msg_type,
-        &s.sender,
-        &s.privacy,
-        &s.chat_type,
-    ))?;
+    let s = &q.selection.filters;
+    let bytes = serde_json::to_vec(&(&q.scope, q.since, q.until, s))?;
     Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(bytes)))
+}
+
+fn ranked_chats(counts: BTreeMap<String, usize>, names: &Names, limit: usize) -> Value {
+    let mut groups: Vec<_> = counts.into_iter().collect();
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    Value::Array(
+        groups
+            .into_iter()
+            .take(limit)
+            .map(|(id, n)| json!({"username":id,"chat":names.display(&id),"count":n}))
+            .collect(),
+    )
 }
 
 fn execute(
@@ -372,7 +395,9 @@ fn execute(
     q.validate()?;
     let requested: &[String] = match &q.scope {
         Scope::History { chat, .. } => std::slice::from_ref(chat),
-        Scope::Search { chats, .. } | Scope::Timeline { chats } => chats,
+        Scope::Search { chats, .. } | Scope::Timeline { chats } | Scope::Stats { chats, .. } => {
+            chats
+        }
     };
     // An account might be recorded in only one shard. Resolve it once across
     // every shard so the same chat never splits into two keys on a later page.
@@ -396,6 +421,7 @@ fn execute(
         if matches!(q.scope, Scope::History { .. }) {
             ensure!(
                 !q.selection
+                    .filters
                     .privacy
                     .exclude_chat
                     .iter()
@@ -405,7 +431,7 @@ fn execute(
         }
         subjects.insert(table_name(&id), id);
     }
-    for group in q.selection.privacy.exclude_members.keys() {
+    for group in q.selection.filters.privacy.exclude_members.keys() {
         resolved.insert(format!("{:x}", md5::compute(group)), group.clone());
     }
     let shards = databases
@@ -421,7 +447,13 @@ fn execute(
     }
     let order = q.order();
     if let Some(c) = &q.selection.cursor {
-        let (dir, k, filter): (Order, Key, String) = decode(c)?;
+        let Cursor {
+            order: dir,
+            key: k,
+            filter,
+            as_of,
+        }: Cursor<Key> = decode(c)?;
+        ensure!(as_of == q.selection.as_of, "游标的时间基准不匹配");
         ensure!(filter == filter_id(q)?, "游标筛选条件不匹配");
         ensure!(dir == order, "游标方向与 --order 不匹配");
         if !subjects.is_empty() {
@@ -450,7 +482,27 @@ fn execute(
     meta["unidentified_tables"] = json!(unidentified);
     meta["shards_hit"] = json!(page.hits);
     meta["shards_scanned"] = json!(shards.len());
-    let mut out = json!({"meta":meta,"total":page.total,"order":order});
+    meta["since"] = json!(q.since);
+    meta["until"] = json!(q.until);
+    let mut out = json!({"meta":meta,"total":page.total});
+    if let Scope::Stats { bucket, .. } = q.scope {
+        page.report.finish(&mut out, bucket, q.limit, names);
+        out["chat_count"] = json!(page.counts.len());
+        out["top_chats"] = ranked_chats(page.counts, names, q.limit);
+        if let Some(id) = seen.iter().next().filter(|_| subjects.len() == 1) {
+            out["username"] = json!(id);
+            out["chat"] = json!(names.display(id));
+            let kind = if msg_table_re().is_match(id) {
+                "unknown"
+            } else {
+                chat_type_of(id, names)
+            };
+            out["chat_type"] = json!(kind);
+            out["is_group"] = json!(kind == "group");
+        }
+        return Ok(out);
+    }
+    out["order"] = json!(order);
     if let Scope::History { chat, .. } = &q.scope {
         let user = seen
             .iter()
@@ -472,15 +524,8 @@ fn execute(
         out["keyword"] = json!(keyword);
     }
     if q.count_by_chat {
-        let mut groups: Vec<_> = page.counts.into_iter().collect();
-        groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        out["count"] = json!(groups.len());
-        out["counts"] = Value::Array(
-            groups
-                .into_iter()
-                .map(|(id, n)| json!({"username":id,"chat":names.display(&id),"count":n}))
-                .collect(),
-        );
+        out["count"] = json!(page.counts.len());
+        out["counts"] = ranked_chats(page.counts, names, usize::MAX);
         return Ok(out);
     }
     if let Some(a) = &page.anchor {
@@ -495,7 +540,12 @@ fn execute(
     let more = page.anchor.is_none() && page.available > page_rows.len();
     if more {
         if let Some((last, _)) = page_rows.last() {
-            out["next_cursor"] = json!(encode(&(order, last, filter_id(q)?))?);
+            out["next_cursor"] = json!(encode(&Cursor {
+                order,
+                key: last,
+                filter: filter_id(q)?,
+                as_of: q.selection.as_of
+            })?);
         }
     }
     let mut result = Vec::new();
@@ -541,7 +591,9 @@ pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
         connections.len(),
         0,
         current_unknown_shards(db, &names),
-        q.since.is_some() || q.until.is_some() || !q.selection.all,
+        q.since.is_some()
+            || q.until.is_some()
+            || (!q.selection.all && !q.count_by_chat && !matches!(q.scope, Scope::Stats { .. })),
         q.with_meta,
         q.debug_source,
         Some(modes),
@@ -552,6 +604,17 @@ pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
         execute(&q, &shared, connections, serde_json::to_value(meta)?)
     })
     .await??;
+    if out["chat_type"] == "group" && out.get("top_senders").is_some() {
+        let group = out["username"].as_str().unwrap_or_default();
+        let nicks = load_group_nicknames(db, group).await.unwrap_or_default();
+        if let Some(items) = out["top_senders"].as_array_mut() {
+            for item in items {
+                let user = item["sender_username"].as_str().unwrap_or("").to_owned();
+                item["sender"] = json!(sender_display(&user, "", &names.map, &nicks));
+                add_sender_identity(item, true, &user, &names.map, &nicks);
+            }
+        }
+    }
     if let Some(items) = out.get_mut("messages").and_then(Value::as_array_mut) {
         fill_group_senders(db, &names, items).await;
     } else if let Some(items) = out.get_mut("results").and_then(Value::as_array_mut) {

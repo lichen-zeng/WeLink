@@ -1,7 +1,7 @@
 pub mod selection;
 
 use anyhow::{Context, Result};
-use chrono::{Local, TimeZone, Timelike};
+use chrono::{Local, TimeZone};
 use regex::Regex;
 use roxmltree::{Document, Node};
 use rusqlite::Connection;
@@ -399,8 +399,7 @@ pub async fn q_history(
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
-    let username =
-        resolve_username(chat, names).with_context(|| format!("找不到联系人: {}", chat))?;
+    let username = selection::name(chat, names)?;
     let display = names.display(&username);
     let chat_type = chat_type_of(&username, names);
     let is_group = chat_type == "group";
@@ -2160,8 +2159,11 @@ fn group_top_senders(
     group_nicknames: &HashMap<String, String>,
     limit: usize,
 ) -> Vec<Value> {
-    let mut top_senders: Vec<Value> = sender_counts
-        .iter()
+    let mut ranking: Vec<_> = sender_counts.iter().collect();
+    ranking.sort_unstable_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    ranking
+        .into_iter()
+        .take(limit)
         .map(|(username, count)| {
             let mut row = json!({
                 "sender": sender_display(username, "", names, group_nicknames),
@@ -2170,21 +2172,7 @@ fn group_top_senders(
             add_sender_identity(&mut row, true, username, names, group_nicknames);
             row
         })
-        .collect();
-    top_senders.sort_by(|a, b| {
-        b["count"]
-            .as_i64()
-            .unwrap_or(0)
-            .cmp(&a["count"].as_i64().unwrap_or(0))
-            .then_with(|| {
-                a["sender"]
-                    .as_str()
-                    .unwrap_or("")
-                    .cmp(b["sender"].as_str().unwrap_or(""))
-            })
-    });
-    top_senders.truncate(limit);
-    top_senders
+        .collect()
 }
 
 fn sender_username(
@@ -2340,13 +2328,24 @@ pub fn fmt_type(t: i64) -> String {
 
 /// 从 appmsg XML 提取 `<type>` 子类型（57=引用, 6=文件, 5=链接…）。
 pub fn appmsg_type_code(content: &str) -> Option<i64> {
-    let xml = strip_group_prefix(content);
-    if !xml.contains("<appmsg") {
-        return None;
-    }
-    extract_xml_text(&xml, "type")
-        .and_then(|s| s.trim().parse::<i64>().ok())
-        .filter(|&n| n > 0)
+    // Ignore the sender prefix, but never take the type of a nested quote.
+    let xml = content[content.find('<')?..].trim_end_matches('\0');
+    let doc = Document::parse(xml).ok()?;
+    let root = doc.root_element();
+    let app = if root.has_tag_name("appmsg") {
+        root
+    } else {
+        xml_child(root, "appmsg")?
+    };
+    xml_child(app, "type")?.text()?.trim().parse::<i64>().ok().filter(|&n| n > 0)
+}
+
+// Only use recognized packed subtypes when an index snippet lacks the XML.
+fn app_subtype(local_type: i64, content: &str) -> Option<i64> {
+    appmsg_type_code(content).or_else(|| {
+        let packed = local_type >> 32;
+        crate::ipc::selection::MessageType::app_kind(packed).map(|_| packed)
+    })
 }
 
 /// 写入 Agent 友好的类型字段（不覆盖已有 `type` 显示名）。
@@ -2356,8 +2355,11 @@ pub fn attach_type_fields(msg: &mut Value, local_type: i64, content: &str) {
         obj.insert("type_code".into(), json!(code));
         obj.insert("type_id".into(), json!(type_id(local_type)));
         if code == 49 {
-            if let Some(at) = appmsg_type_code(content) {
+            if let Some(at) = app_subtype(local_type, content) {
                 obj.insert("appmsg_type".into(), json!(at));
+                if let Some(kind) = crate::ipc::selection::MessageType::app_kind(at) {
+                    obj.insert("appmsg_type_id".into(), json!(kind));
+                }
             }
         }
     }
@@ -4024,205 +4026,6 @@ pub async fn q_favorites(
     Ok(json!({
         "count": rows.len(),
         "items": rows,
-    }))
-}
-
-/// 聊天统计：消息总数、类型分布、发言排行、24小时分布
-pub async fn q_stats(
-    db: &DbCache,
-    names: &Names,
-    chat: &str,
-    since: Option<i64>,
-    until: Option<i64>,
-    with_meta: bool,
-    debug_source: bool,
-) -> Result<Value> {
-    let username =
-        resolve_username(chat, names).with_context(|| format!("找不到联系人: {}", chat))?;
-    let display = names.display(&username);
-    let chat_type = chat_type_of(&username, names);
-    let is_group = chat_type == "group";
-
-    let (shards, scanned) = find_msg_shards(db, names, &username, None, None).await?;
-    if shards.is_empty() {
-        anyhow::bail!("找不到 {} 的消息记录", display);
-    }
-
-    // 跨所有分片 DB 累计统计
-    let mut total: i64 = 0;
-    let mut type_counts: HashMap<String, i64> = HashMap::new();
-    let mut sender_counts: HashMap<String, i64> = HashMap::new();
-    let mut hour_counts = [0i64; 24];
-    let group_nicknames = if is_group {
-        load_group_nicknames(db, &username)
-            .await
-            .unwrap_or_default()
-    } else {
-        HashMap::new()
-    };
-    let mut shard_hits = 0usize;
-
-    for shard in &shards {
-        let rel = shard.rel_key.clone();
-        let tname = shard.table.clone();
-        let uname = username.clone();
-        let is_group2 = is_group;
-
-        let Some((conn, _)) = db.open_query_conn(&rel).await? else {
-            continue;
-        };
-
-        // 用 SQL GROUP BY 在数据库侧聚合，避免把全量消息内容加载进内存
-        let result: (i64, HashMap<String, i64>, HashMap<String, i64>, [i64; 24]) =
-            tokio::task::spawn_blocking(move || {
-                let id2u = load_id2u(&conn);
-
-                let mut clauses = Vec::new();
-                let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-                if let Some(s) = since {
-                    clauses.push("create_time >= ?");
-                    params.push(Box::new(s));
-                }
-                if let Some(u) = until {
-                    clauses.push("create_time <= ?");
-                    params.push(Box::new(u));
-                }
-                let where_clause = if clauses.is_empty() {
-                    String::new()
-                } else {
-                    format!("WHERE {}", clauses.join(" AND "))
-                };
-                let params_ref: Vec<&dyn rusqlite::types::ToSql> =
-                    params.iter().map(|p| p.as_ref()).collect();
-
-                // 1. 总数
-                let count: i64 = conn.query_row(
-                    &format!("SELECT COUNT(*) FROM [{}] {}", tname, where_clause),
-                    params_ref.as_slice(),
-                    |row| row.get(0),
-                ).unwrap_or(0);
-
-                // 2. 类型分布：SQL GROUP BY，不加载消息内容
-                let type_sql = format!(
-                    "SELECT (local_type & 0xFFFFFFFF), COUNT(*) FROM [{}] {} GROUP BY (local_type & 0xFFFFFFFF)",
-                    tname, where_clause
-                );
-                let mut type_c: HashMap<String, i64> = HashMap::new();
-                if let Ok(mut stmt) = conn.prepare(&type_sql) {
-                    let _ = stmt.query_map(params_ref.as_slice(), |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-                    }).map(|rows| {
-                        for r in rows.flatten() {
-                            *type_c.entry(fmt_type(r.0)).or_insert(0) += r.1;
-                        }
-                    });
-                }
-
-                // 3. 小时分布：只取时间戳，不加载消息内容
-                let hour_sql = format!(
-                    "SELECT create_time FROM [{}] {}",
-                    tname, where_clause
-                );
-                let mut hour_c = [0i64; 24];
-                if let Ok(mut stmt) = conn.prepare(&hour_sql) {
-                    let _ = stmt.query_map(params_ref.as_slice(), |row| row.get::<_, i64>(0))
-                        .map(|rows| {
-                            for ts in rows.flatten() {
-                                if let Some(dt) = Local.timestamp_opt(ts, 0).single() {
-                                    let h = dt.hour() as usize;
-                                    if h < 24 { hour_c[h] += 1; }
-                                }
-                            }
-                        });
-                }
-
-                // 4. 发言排行：只取 real_sender_id，不加载消息内容
-                // where_clause 可能已含 WHERE，用 AND 追加而非重复写 WHERE
-                let sender_filter = if where_clause.is_empty() {
-                    "WHERE real_sender_id > 0".to_string()
-                } else {
-                    format!("{} AND real_sender_id > 0", where_clause)
-                };
-                let sender_sql = format!(
-                    "SELECT real_sender_id, COUNT(*) FROM [{}] {} GROUP BY real_sender_id",
-                    tname, sender_filter
-                );
-                let mut sender_c: HashMap<String, i64> = HashMap::new();
-                if is_group2 {
-                    if let Ok(mut stmt) = conn.prepare(&sender_sql) {
-                        let _ = stmt.query_map(params_ref.as_slice(), |row| {
-                            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-                        }).map(|rows| {
-                            for (id, cnt) in rows.flatten() {
-                                if let Some(u) = id2u.get(&id) {
-                                    if u != &uname {
-                                        *sender_c.entry(u.clone()).or_insert(0) += cnt;
-                                    }
-                                }
-                            }
-                        });
-                    }
-                }
-
-                Ok::<_, anyhow::Error>((count, type_c, sender_c, hour_c))
-            }).await??;
-
-        let (count, type_c, sender_c, hour_c) = result;
-        if count > 0 {
-            shard_hits += 1;
-        }
-        total += count;
-        for (k, v) in type_c {
-            *type_counts.entry(k).or_insert(0) += v;
-        }
-        for (k, v) in sender_c {
-            *sender_counts.entry(k).or_insert(0) += v;
-        }
-        for i in 0..24 {
-            hour_counts[i] += hour_c[i];
-        }
-    }
-
-    // 类型分布，按数量降序
-    let mut by_type: Vec<Value> = type_counts
-        .iter()
-        .map(|(t, c)| json!({ "type": t, "count": c }))
-        .collect();
-    by_type.sort_by_key(|v| std::cmp::Reverse(v["count"].as_i64().unwrap_or(0)));
-
-    // 发言排行，Top 10
-    let top_senders = group_top_senders(&sender_counts, &names.map, &group_nicknames, 10);
-
-    // 24小时分布
-    let by_hour: Vec<Value> = hour_counts
-        .iter()
-        .enumerate()
-        .map(|(h, c)| json!({ "hour": h, "count": c }))
-        .collect();
-    let windowed = since.is_some() || until.is_some();
-    let unknown_shards = current_unknown_shards(db, names);
-    let session_ts = session_last_timestamp(db, &username).await;
-    let meta = meta_for_shards(
-        scanned,
-        &shards,
-        shard_hits,
-        unknown_shards,
-        session_ts,
-        windowed,
-        with_meta,
-        debug_source,
-    );
-
-    Ok(json!({
-        "chat": display,
-        "username": username,
-        "is_group": is_group,
-        "chat_type": chat_type,
-        "total": total,
-        "by_type": by_type,
-        "top_senders": top_senders,
-        "by_hour": by_hour,
-        "meta": meta,
     }))
 }
 

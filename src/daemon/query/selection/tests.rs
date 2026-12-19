@@ -1,6 +1,9 @@
 //! Pure in-memory fixtures. No user config, database paths or daemon startup.
 use super::*;
-use crate::ipc::{selection::Selection, Request};
+use crate::ipc::{
+    selection::{Bucket, Selection},
+    Request,
+};
 
 const A: &str = "wxid_a";
 const B: &str = "wxid_b";
@@ -68,7 +71,6 @@ fn query(scope: Scope) -> Scan {
         limit: 2,
         since: None,
         until: None,
-        msg_type: None,
         count_by_chat: false,
         with_meta: false,
         debug_source: false,
@@ -160,7 +162,7 @@ fn search_to_unambiguous_context_and_reject_filtered_anchor() {
     let data = run_fixture(&q).unwrap();
     assert_eq!(codes(&data), vec![2, 2, 3]);
     assert_eq!(data["messages"][1]["content"], "Alpha B");
-    q.selection.privacy.exclude_sender = vec![A.into()];
+    q.selection.filters.privacy.exclude_sender = vec![A.into()];
     assert!(run_fixture(&q).is_err());
     for seq in [2, 999] {
         assert!(run_fixture(&history(Position {
@@ -205,8 +207,8 @@ fn search_counts_after_filtering_before_pagination() {
     q.limit = 1;
     q.since = Some(101);
     q.until = Some(101);
-    q.msg_type = Some(1);
-    q.selection.sender = vec![A.into()];
+    q.selection.filters.msg_type = Some(MessageType::Base(1));
+    q.selection.filters.sender = vec![A.into()];
     q.count_by_chat = true;
     let counts = run_fixture(&q).unwrap();
     assert_eq!(counts["total"], 3);
@@ -214,28 +216,32 @@ fn search_counts_after_filtering_before_pagination() {
     assert_eq!(counts["counts"][0]["username"], G);
     assert_eq!(counts["counts"][0]["count"], 2);
     assert!(counts.get("results").is_none());
-    q.selection.chat_type = vec!["group".into()];
+    q.selection.filters.chat_type = vec!["group".into()];
     q.count_by_chat = false;
     q.offset = 1;
     let data = run_fixture(&q).unwrap();
     assert_eq!(data["total"], 2);
     assert_eq!(data["results"][0]["content"], "Alpha B");
     assert_eq!(data["has_more"], false);
-    q.selection.privacy.exclude_chat = vec![G.into()];
+    q.selection.filters.privacy.exclude_chat = vec![G.into()];
     assert_eq!(run_fixture(&q).unwrap()["total"], 0);
 }
 
 #[test]
 fn exclusions_handle_unknown_sender_and_missing_contact() {
     let mut q = all_chats();
-    q.selection.privacy.exclude_sender = vec![A.into()];
-    q.selection.privacy.exclude_chat = vec![B.into()];
+    q.selection.filters.privacy.exclude_sender = vec![A.into()];
+    q.selection.filters.privacy.exclude_chat = vec![B.into()];
     q.selection.all = true;
     let data = run_fixture(&q).unwrap();
     assert_eq!(codes(&data), vec![4, 2]);
     let c = db();
     add(&c, "deleted", 1, 105, 7, 2, 1, "隐藏");
-    q.selection.privacy.exclude_chat.push("deleted".into());
+    q.selection
+        .filters
+        .privacy
+        .exclude_chat
+        .push("deleted".into());
     assert_eq!(
         execute(&q, &names(), vec![("a".into(), c)], json!({})).unwrap()["total"],
         0
@@ -309,6 +315,7 @@ fn ipc_roundtrip_and_invalid_positions() {
 fn member_rules_are_per_group_and_apply_to_counts() {
     let mut q = all_chats();
     q.selection
+        .filters
         .privacy
         .exclude_members
         .insert(G.into(), vec![A.into()]);
@@ -329,7 +336,7 @@ fn cursor_detects_filter_changes_but_accepts_new_page_size() {
     );
     q.limit = 3;
     assert_eq!(run_fixture(&q).unwrap()["count"], 3);
-    q.selection.privacy.exclude_sender = vec![B.into()];
+    q.selection.filters.privacy.exclude_sender = vec![B.into()];
     assert!(run_fixture(&q).is_err());
 }
 
@@ -439,7 +446,7 @@ fn full_search_matches_compressed_bodies_and_masks_subtypes() {
         keyword: "demo".into(),
         chats: vec![G.into()],
     });
-    q.msg_type = Some(1);
+    q.selection.filters.msg_type = Some(MessageType::Base(1));
     let data = execute(&q, &names(), vec![("a".into(), c)], json!({})).unwrap();
     assert_eq!(data["count"], 1);
     assert_eq!(data["results"][0]["type_code"], 1);
@@ -451,7 +458,7 @@ fn automatic_export_pages_through_real_scan_contract() {
     query.selection.order = Some(Order::Asc);
     query.selection.all = true;
     let mut sink = Vec::new();
-    let count = crate::cli::export::stream_jsonl(query, &mut sink, |page| {
+    let count = crate::cli::export::stream_rows(query, &mut sink, "jsonl", |page| {
         let mut input = Vec::new();
         for rel in ["first", "second"] {
             let c = db();
@@ -483,4 +490,234 @@ fn automatic_export_pages_through_real_scan_contract() {
             .len(),
         count
     );
+}
+
+fn stats(chats: &[&str], keyword: Option<&str>, bucket: Bucket) -> Scan {
+    query(Scope::Stats {
+        chats: chats.iter().map(|v| v.to_string()).collect(),
+        keyword: keyword.map(str::to_string),
+        bucket,
+    })
+}
+
+#[test]
+fn stats_and_search_share_filters_and_never_return_bodies() {
+    let mut q = stats(&[], Some("aLPha"), Bucket::Day);
+    q.limit = 1;
+    q.since = Some(100);
+    q.until = Some(101);
+    q.selection.filters.msg_type = Some(MessageType::Base(1));
+    q.selection.filters.privacy.exclude_chat.push(B.into());
+    q.selection
+        .filters
+        .privacy
+        .exclude_members
+        .insert(G.into(), vec![B.into()]);
+    let result = run_fixture(&q).unwrap();
+    q.scope = Scope::Search {
+        keyword: "aLPha".into(),
+        chats: vec![],
+    };
+    q.count_by_chat = true;
+    let search = run_fixture(&q).unwrap();
+    assert_eq!(result["total"], 4);
+    assert_eq!(result["total"], search["total"]);
+    assert_eq!(result["chat_count"], 2);
+    assert_eq!(result["top_chats"].as_array().unwrap().len(), 1);
+    assert_eq!(result["top_chats"][0], search["counts"][0]);
+    assert_eq!(result["top_senders"][0]["sender_username"], A);
+    assert_eq!(result["top_senders"][0]["count"], 4);
+    assert_eq!(result["meta"]["shards_hit"], 2);
+    assert_eq!(result["first_timestamp"], 100);
+    assert_eq!(result["last_timestamp"], 101);
+    assert!(!result.to_string().contains(B));
+    assert!(!result.to_string().to_lowercase().contains("alpha"));
+    for field in ["content", "messages", "results", "next_cursor"] {
+        assert!(result.get(field).is_none());
+    }
+}
+
+#[test]
+fn totals_include_unknown_senders_and_stable_ties() {
+    let q = stats(&[], None, Bucket::Day);
+    let result = run_fixture(&q).unwrap();
+    assert_eq!(result["total"], 8);
+    assert_eq!(result["unknown_sender_count"], 1);
+    assert_eq!(result["sender_count"], 2);
+    assert_eq!(result["top_senders"][0]["sender_username"], A);
+    assert_eq!(result["chat_count"], 3);
+    assert_eq!(result["top_chats"][1]["username"], A);
+    for field in ["by_hour", "by_weekday", "by_type", "trend"] {
+        let n: u64 = result[field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["count"].as_u64().unwrap())
+            .sum();
+        assert_eq!(n, 8, "{field}");
+    }
+    assert_eq!(result["by_hour"].as_array().unwrap().len(), 24);
+    assert_eq!(result["by_weekday"].as_array().unwrap().len(), 7);
+    let mut reversed = shards();
+    reversed.reverse();
+    assert_eq!(result, execute(&q, &names(), reversed, json!({})).unwrap());
+}
+
+#[test]
+fn report_uses_local_calendar_across_iso_year_and_gaps() {
+    let report = |bucket| {
+        let c = db();
+        for (i, (y, m, d)) in [
+            (2020, 12, 31),
+            (2021, 1, 1),
+            (2021, 1, 1),
+            (2021, 1, 2),
+            (2021, 1, 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ts = Local
+                .with_ymd_and_hms(y, m, d, 12, 30, 0)
+                .single()
+                .unwrap()
+                .timestamp();
+            add(&c, G, i as i64, ts, 1, 1, 1, "演示");
+        }
+        execute(
+            &stats(&[G], None, bucket),
+            &names(),
+            vec![("a".into(), c)],
+            json!({}),
+        )
+        .unwrap()
+    };
+    let week = report(Bucket::Week);
+    assert_eq!(
+        week["trend"],
+        json!([{"period":"2020-W53","count":4},{"period":"2021-W01","count":1}])
+    );
+    assert_eq!(week["by_weekday"][0]["count"], 1);
+    assert_eq!(week["by_hour"][12]["count"], 5);
+    assert_eq!(week["longest_streak_days"], 3);
+    assert_eq!(week["active_days"], 4);
+    assert_eq!(week["chat"], "项目小组");
+    let day = report(Bucket::Day);
+    assert_eq!(day["trend"].as_array().unwrap().len(), 4);
+    assert_eq!(day["trend"][1]["count"], 2);
+    assert_eq!(
+        report(Bucket::Month)["trend"],
+        json!([{"period":"2020-12","count":1},{"period":"2021-01","count":4}])
+    );
+}
+
+#[test]
+fn stats_ignore_excluded_chat_and_reject_ambiguous_or_invalid_requests() {
+    let mut q = stats(&[G], None, Bucket::Month);
+    q.selection.filters.privacy.exclude_chat.push(G.into());
+    let result = run_fixture(&q).unwrap();
+    assert_eq!(result["total"], 0);
+    assert_eq!(result["active_days"], 0);
+    assert_eq!(result["longest_streak_days"], 0);
+    assert_eq!(result["trend"], json!([]));
+    assert!(result["first_timestamp"].is_null());
+    assert!(!result.to_string().contains(G));
+    q.limit = 1001;
+    assert!(q.validate().is_err());
+    assert!(run_fixture(&stats(&["同名"], None, Bucket::Day)).is_err());
+    assert!(run_fixture(&stats(&[G], Some("  "), Bucket::Day)).is_err());
+}
+
+fn apps(q: &Scan) -> Value {
+    let c = db();
+    for (id, kind) in [
+        (1, 5),
+        (2, 6),
+        (3, 57),
+        (4, 19),
+        (5, 33),
+        (6, 36),
+        (7, 44),
+        (8, 2000),
+    ] {
+        // The nested type appears first. It must never classify the outer message.
+        let body=format!("wxid_a:\n<msg><appmsg><refermsg><type>6</type></refermsg><type>{kind}</type><title>测试</title></appmsg></msg>");
+        add(&c, G, id, 101, id, 1, (5i64 << 32) | 49, &body);
+    }
+    add(&c, G, 9, 101, 9, 1, (6i64 << 32) | 49, "测试");
+    add(&c, G, 10, 101, 10, 1, 49, "测试 <msg><appmsg><type>6");
+    add(
+        &c,
+        G,
+        11,
+        101,
+        11,
+        1,
+        1,
+        "<msg><appmsg><type>6</type></appmsg></msg>",
+    );
+    execute(q, &names(), vec![("demo".into(), c)], json!({})).unwrap()
+}
+
+#[test]
+fn subtypes_are_exact_before_counting_and_paging() {
+    for (slug, count) in [
+        ("file", 2),
+        ("link", 1),
+        ("quote", 1),
+        ("forward", 1),
+        ("miniprogram", 3),
+        ("appmsg", 10),
+        ("49", 10),
+    ] {
+        let mut q = history(Position::default());
+        q.selection.filters.msg_type = Some(slug.parse().unwrap());
+        q.selection.all = true;
+        let data = apps(&q);
+        assert_eq!(data["total"], count, "{slug}");
+        if slug != "49" && slug != "appmsg" {
+            assert!(data["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v["appmsg_type_id"] == slug));
+        }
+        let mut aggregate = stats(&[G], None, Bucket::Day);
+        aggregate.selection.filters.msg_type = q.selection.filters.msg_type;
+        assert_eq!(apps(&aggregate)["total"], count);
+    }
+    let mut q = query(Scope::Search {
+        keyword: "测试".into(),
+        chats: vec![G.into()],
+    });
+    q.selection.filters.msg_type = Some(MessageType::File);
+    q.limit = 1;
+    let first = apps(&q);
+    assert_eq!(first["results"][0]["local_id"], 9);
+    q.selection.cursor = Some(first["next_cursor"].as_str().unwrap().into());
+    assert_eq!(apps(&q)["results"][0]["local_id"], 2);
+}
+
+#[test]
+fn relative_query_and_cursor_roundtrip_across_ipc() {
+    let mut q = all_chats();
+    q.selection.as_of = Some(120);
+    q.since = Some(60);
+    q.until = Some(120);
+    let first = run_fixture(&q).unwrap();
+    q.selection = Selection {
+        cursor: Some(first["next_cursor"].as_str().unwrap().to_owned()),
+        ..Default::default()
+    };
+    (q.since, q.until) = crate::cli::history::range(&mut q.selection, Some("1m"), None).unwrap();
+    let decoded: Scan = serde_json::from_slice(&serde_json::to_vec(&q).unwrap()).unwrap();
+    let second = run_fixture(&decoded).unwrap();
+    assert_eq!(second["meta"]["since"], 60);
+    assert_eq!(second["meta"]["until"], 120);
+    assert_ne!(
+        first["messages"][1]["message_id"],
+        second["messages"][0]["message_id"]
+    );
+    q.selection.filters.msg_type = Some(MessageType::File);
+    assert!(run_fixture(&q).is_err());
 }

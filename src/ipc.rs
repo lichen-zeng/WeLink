@@ -95,17 +95,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_false")]
         debug_source: bool,
     },
-    Stats {
-        chat: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        until: Option<i64>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        with_meta: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        debug_source: bool,
-    },
     Favorites {
         #[serde(default = "default_limit_50")]
         limit: usize,

@@ -2,12 +2,54 @@
 use super::output::{emit_warnings, print_response, OutputOpts};
 use super::transport;
 use crate::ipc::{
-    selection::{Privacy, Scan},
+    selection::{Privacy, Scan, Scope, Selection},
     Request,
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::io::Write;
+
+#[derive(clap::Args, Default)]
+pub struct QueryArgs {
+    #[command(flatten)]
+    pub selection: Selection,
+    /// 跳过指定数量的匹配记录。连续翻页建议使用 --cursor
+    #[arg(long)]
+    offset: Option<usize>,
+    /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
+    #[arg(long)]
+    since: Option<String>,
+    /// 结束时间，日期包含当日
+    #[arg(long)]
+    until: Option<String>,
+}
+
+impl QueryArgs {
+    pub fn build(mut self, scope: Scope, limit: usize, opts: OutputOpts) -> Result<Scan> {
+        let (since, until) = super::history::range(
+            &mut self.selection,
+            self.since.as_deref(),
+            self.until.as_deref(),
+        )?;
+        // Search indexes cannot skip an offset before merging results. Even
+        // explicit --offset 0 should use the same backend as the next page.
+        if self.offset.is_some() && matches!(scope, Scope::Search { .. }) {
+            self.selection.full = true;
+        }
+        let (with_meta, debug_source) = opts.request_flags();
+        Ok(Scan {
+            scope,
+            selection: self.selection,
+            limit,
+            offset: self.offset.unwrap_or_default(),
+            since,
+            until,
+            count_by_chat: false,
+            with_meta,
+            debug_source,
+        })
+    }
+}
 
 fn merge_rules(privacy: &mut Privacy, bytes: &[u8]) -> Result<()> {
     let rules: Privacy = serde_json::from_slice(bytes).context("隐私规则 JSON 无效")?;
@@ -45,14 +87,69 @@ pub fn visible_rows(rows: &mut Vec<Value>, privacy: &Privacy) {
 }
 
 pub fn request(mut scan: Scan) -> Result<Request> {
-    load_privacy(&mut scan.selection.privacy)?;
-    if scan.selection.from_me {
+    let fast = scan.selection == Selection::default() && !scan.count_by_chat;
+    load_privacy(&mut scan.selection.filters.privacy)?;
+    if scan.selection.filters.from_me {
         let id = std::env::var("WELINK_SELF_ID")
             .context("--from-me 需要 WELINK_SELF_ID，请显式提供本人账号 ID")?;
-        scan.selection.sender = vec![id];
-        scan.selection.from_me = false;
+        scan.selection.filters.sender = vec![id];
+        scan.selection.filters.from_me = false;
     }
     scan.validate()?;
+    // Only unfiltered requests may use the recent-session or index shortcuts.
+    if fast {
+        let Scan {
+            since,
+            until,
+            limit,
+            offset,
+            with_meta,
+            debug_source,
+            ..
+        } = scan;
+        match scan.scope {
+            Scope::History { chat, position } if position == Default::default() => {
+                return Ok(Request::History {
+                    chat,
+                    limit,
+                    offset,
+                    since,
+                    until,
+                    after_ts: None,
+                    before_ts: None,
+                    msg_type: None,
+                    with_meta,
+                    debug_source,
+                })
+            }
+            Scope::Search { keyword, chats } if offset == 0 => {
+                return Ok(Request::Search {
+                    keyword,
+                    chats: (!chats.is_empty()).then_some(chats),
+                    limit,
+                    since,
+                    until,
+                    msg_type: None,
+                    with_meta,
+                    debug_source,
+                })
+            }
+            Scope::Timeline { chats } if chats.is_empty() => {
+                return Ok(Request::Timeline {
+                    limit,
+                    offset,
+                    since,
+                    until,
+                    after_ts: None,
+                    msg_type: None,
+                    with_meta,
+                    debug_source,
+                })
+            }
+            _ => {}
+        }
+    }
+
     Ok(Request::Scan {
         query: Box::new(scan),
     })
@@ -119,6 +216,10 @@ mod tests {
             "watch --json --jsonl",
             "timeline --cursor a --offset 2",
             "history x --order bad",
+            "stats a --in b",
+            "stats --bucket year",
+            "stats --from-me --sender test",
+            "stats --type not_a_kind",
         ] {
             assert!(
                 Cli::try_parse_from(std::iter::once("welink").chain(args.split_whitespace()))
@@ -128,6 +229,9 @@ mod tests {
         }
         for args in [
             "watch --jsonl",
+            "stats --in a --in b --keyword test --top 3 --bucket week --type file --since 7d --exclude-chat test",
+            "stats test --type miniprogram --bucket month",
+            "export test --format csv --all --type quote",
             "export x --format jsonl --all --order asc --type text",
             "search abc --talker x --in y --sender p --count-by-chat",
             "history x --after-sort-seq 42 --order asc --limit 1",
@@ -200,6 +304,74 @@ mod tests {
                 merge_rules(&mut Privacy::default(), bad.as_bytes()).is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    fn parsed_search(args: &[&str]) -> Result<Request> {
+        let cmd = Cli::try_parse_from(
+            ["welink", "search", "demo"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )?
+        .command;
+        let Commands::Search {
+            args,
+            keyword,
+            chats,
+            limit,
+            count_by_chat,
+            ..
+        } = cmd
+        else {
+            unreachable!()
+        };
+        let mut scan = args.build(
+            Scope::Search { keyword, chats },
+            limit,
+            OutputOpts {
+                json: true,
+                with_meta: false,
+                debug_source: false,
+            },
+        )?;
+        scan.count_by_chat = count_by_chat;
+        request(scan)
+    }
+
+    #[test]
+    fn fast_path_never_drops_a_filter() {
+        assert!(matches!(
+            parsed_search(&["--in", "xyz"]).unwrap(),
+            Request::Search { .. }
+        ));
+        for args in [
+            &["--type", "file"][..],
+            &["--exclude-chat", "x"],
+            &["--offset", "0"],
+            &["--sender", "z"],
+            &["--since", "1d"],
+            &["--chat-type", "group"],
+            &["--count-by-chat"],
+        ] {
+            let req = parsed_search(args).unwrap();
+            assert!(matches!(req, Request::Scan { .. }), "{args:?}");
+            let wire = serde_json::to_string(&req).unwrap();
+            let Request::Scan { query } = serde_json::from_str(&wire).unwrap() else {
+                panic!()
+            };
+            query.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn malformed_boundaries_fail_before_ipc() {
+        for args in [
+            &["-n", "0"][..],
+            &["--since", "2025-03-01", "--until", "2025-02-28"],
+            &["--cursor", "!"],
+            &["--exclude-chat", " "],
+        ] {
+            assert!(parsed_search(args).is_err(), "{args:?}");
         }
     }
 }

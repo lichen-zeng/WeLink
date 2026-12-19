@@ -259,19 +259,6 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
-        Stats {
-            chat,
-            since,
-            until,
-            with_meta,
-            debug_source,
-        } => {
-            match query::q_stats(db, &names_arc, &chat, since, until, with_meta, debug_source).await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
         SnsNotifications {
             limit,
             since,

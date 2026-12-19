@@ -26,19 +26,10 @@ pub mod unread;
 pub mod watch;
 
 use self::output::OutputOpts;
-use crate::ipc::selection::{Position, Privacy, Selection};
+use self::selection::QueryArgs;
+use crate::ipc::selection::{Position, Privacy};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-
-/// Clap `value_parser` for `--type`: must accept every slug/`type_id` and numeric codes
-/// that `history::parse_msg_type` knows — closed string lists reject agent round-trips.
-fn clap_parse_msg_type(s: &str) -> std::result::Result<String, String> {
-    history::parse_msg_type_required(s)
-        .map(|_| s.to_string())
-        .map_err(|e| e.to_string())
-}
-
-const MSG_TYPE_HELP: &str = "消息类型过滤 [text|image|voice|video|card|sticker|location|link|file|appmsg|call|system|revoke|数字code]";
 
 /// 微令 · WeLink — 微信本地数据 CLI
 #[derive(Parser)]
@@ -78,7 +69,7 @@ enum Commands {
     /// 查看聊天记录
     History {
         #[command(flatten)]
-        selection: Selection,
+        args: QueryArgs,
         #[command(flatten)]
         position: Position,
         /// 聊天对象名称（支持模糊匹配）
@@ -86,23 +77,12 @@ enum Commands {
         /// 消息数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        /// 分页偏移（深 offset 慢；优先用 --after 游标）
-        #[arg(long, default_value = "0")]
-        offset: usize,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
         /// 游标：只返回比该时间更旧的消息（Unix 秒或日期；通常传上一页最旧 timestamp）
         #[arg(long)]
         after: Option<String>,
         /// 游标：只返回比该时间更新的消息
         #[arg(long)]
         before: Option<String>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
-        msg_type: Option<String>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -110,10 +90,7 @@ enum Commands {
     /// 搜索消息
     Search {
         #[command(flatten)]
-        selection: Selection,
-        /// 跳过指定数量的匹配记录
-        #[arg(long)]
-        offset: Option<usize>,
+        args: QueryArgs,
         /// 按会话统计全部匹配记录，不输出原文
         #[arg(long, conflicts_with_all = ["limit", "offset", "cursor", "all", "order"])]
         count_by_chat: bool,
@@ -125,14 +102,6 @@ enum Commands {
         /// 结果数量
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
-        msg_type: Option<String>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -152,25 +121,14 @@ enum Commands {
     /// 导出聊天记录到文件
     Export {
         #[command(flatten)]
-        selection: Selection,
-        /// 跳过指定数量的匹配记录
-        #[arg(long)]
-        offset: Option<usize>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
-        msg_type: Option<String>,
+        args: QueryArgs,
         /// 聊天对象名称
         chat: String,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
         /// 最多导出条数
         #[arg(short = 'n', long, default_value = "500")]
         limit: usize,
-        /// 输出格式 [markdown|txt|json|jsonl|yaml]
-        #[arg(short = 'f', long, default_value = "markdown", value_parser = ["markdown", "txt", "json", "jsonl", "yaml"])]
+        /// 输出格式 [markdown|txt|json|jsonl|csv|yaml]
+        #[arg(short = 'f', long, default_value = "markdown", value_parser = ["markdown", "txt", "json", "jsonl", "csv", "yaml"])]
         format: String,
         /// 输出文件（默认 stdout）
         #[arg(short = 'o', long)]
@@ -208,20 +166,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 聊天统计分析
-    Stats {
-        /// 聊天对象名称（支持模糊匹配）
-        chat: String,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
+    /// 跨会话统计、活跃时段与趋势
+    Stats(stats::StatsArgs),
     /// 查看微信收藏内容
     Favorites {
         /// 显示数量
@@ -243,10 +189,10 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
         since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间，日期包含当日
         #[arg(long)]
         until: Option<String>,
         /// 包含已读通知（默认仅未读）
@@ -261,10 +207,10 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
         since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间，日期包含当日
         #[arg(long)]
         until: Option<String>,
         /// 只看指定作者（昵称 / 备注名 / 微信 ID，模糊匹配）
@@ -282,10 +228,10 @@ enum Commands {
         /// 限定公众号（名称模糊匹配）
         #[arg(long)]
         account: Option<String>,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
         since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间，日期包含当日
         #[arg(long)]
         until: Option<String>,
         /// 只看有未读的公众号，每个公众号取最新 1 篇
@@ -302,10 +248,10 @@ enum Commands {
         /// 结果数量
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
         since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间，日期包含当日
         #[arg(long)]
         until: Option<String>,
         /// 限定作者（昵称 / 备注名 / 微信 ID）
@@ -329,10 +275,10 @@ enum Commands {
         /// 分页偏移
         #[arg(long, default_value = "0")]
         offset: usize,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
         since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间，日期包含当日
         #[arg(long)]
         until: Option<String>,
         /// 输出 JSON（默认 YAML）
@@ -375,7 +321,7 @@ enum Commands {
     /// 跨会话时间线（按时间合并多 chat 消息）
     Timeline {
         #[command(flatten)]
-        selection: Selection,
+        args: QueryArgs,
         /// 按会话统计全部匹配记录，不输出原文
         #[arg(long, conflicts_with_all = ["limit", "offset", "cursor", "all", "order"])]
         count_by_chat: bool,
@@ -384,17 +330,9 @@ enum Commands {
         chats: Vec<String>,
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        #[arg(long, default_value = "0")]
-        offset: usize,
-        #[arg(long)]
-        since: Option<String>,
-        #[arg(long)]
-        until: Option<String>,
         /// 游标：只返回比该时间更旧的消息
         #[arg(long)]
         after: Option<String>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
-        msg_type: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -502,28 +440,20 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::History {
-            selection,
+            args,
             position,
             chat,
             limit,
-            offset,
-            since,
-            until,
             after,
             before,
-            msg_type,
             json,
         } => history::cmd_history(
-            selection,
+            args,
             position,
             chat,
             limit,
-            offset,
-            since,
-            until,
             after,
             before,
-            msg_type,
             OutputOpts {
                 json,
                 with_meta: base_with_meta,
@@ -531,26 +461,18 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Search {
-            selection,
-            offset,
+            args,
             count_by_chat,
             keyword,
             chats,
             limit,
-            since,
-            until,
-            msg_type,
             json,
         } => search::cmd_search(
-            selection,
-            offset,
+            args,
             count_by_chat,
             keyword,
             chats,
             limit,
-            since,
-            until,
-            msg_type,
             OutputOpts {
                 json,
                 with_meta: base_with_meta,
@@ -559,24 +481,16 @@ fn dispatch(cli: Cli) -> Result<()> {
         ),
         Commands::Contacts { query, limit, json } => contacts::cmd_contacts(query, limit, json),
         Commands::Export {
-            selection,
-            offset,
-            msg_type,
+            args,
             chat,
-            since,
-            until,
             limit,
             format,
             output,
         } => {
             let export_json = format == "json";
             export::cmd_export(
-                selection,
-                offset,
-                msg_type,
+                args,
                 chat,
-                since,
-                until,
                 limit,
                 format,
                 output,
@@ -610,21 +524,14 @@ fn dispatch(cli: Cli) -> Result<()> {
                 debug_source: base_debug_source,
             },
         ),
-        Commands::Stats {
-            chat,
-            since,
-            until,
-            json,
-        } => stats::cmd_stats(
-            chat,
-            since,
-            until,
-            OutputOpts {
-                json,
+        Commands::Stats(args) => {
+            let opts = OutputOpts {
+                json: args.json,
                 with_meta: base_with_meta,
                 debug_source: base_debug_source,
-            },
-        ),
+            };
+            args.run(opts)
+        }
         Commands::Favorites {
             limit,
             fav_type,
@@ -696,26 +603,18 @@ fn dispatch(cli: Cli) -> Result<()> {
             KeyAction::Set { db, enc_key } => key_cmd::cmd_key_set(&db, &enc_key),
         },
         Commands::Timeline {
-            selection,
+            args,
             count_by_chat,
             chats,
             limit,
-            offset,
-            since,
-            until,
             after,
-            msg_type,
             json,
         } => timeline::cmd_timeline(
-            selection,
+            args,
             count_by_chat,
             chats,
             limit,
-            offset,
-            since,
-            until,
             after,
-            msg_type,
             OutputOpts {
                 json,
                 with_meta: base_with_meta,
@@ -754,16 +653,18 @@ mod clap_msg_type_wiring_tests {
     use super::Cli;
     use clap::Parser;
 
-    /// Real CLI parse path (not just parse_msg_type helper): clap value_parser must accept
-    /// agent type_id round-trips and numeric codes.
+    /// Keep CLI filters aligned with machine-readable type IDs.
     #[test]
     fn history_accepts_appmsg_card_revoke_and_digit_type() {
-        for ty in ["appmsg", "card", "revoke", "49", "link", "text"] {
+        for ty in [
+            "appmsg", "card", "revoke", "49", "link", "file", "quote", "forward",
+            "miniprogram", "text", "type_123",
+        ] {
             let cli = Cli::try_parse_from(["welink", "history", "someone", "--type", ty])
                 .unwrap_or_else(|e| panic!("--type {ty} must parse: {e}"));
             match cli.command {
-                super::Commands::History { msg_type, .. } => {
-                    assert_eq!(msg_type.as_deref(), Some(ty));
+                super::Commands::History { args, .. } => {
+                    assert_eq!(args.selection.filters.msg_type, Some(ty.parse().unwrap()));
                 }
                 _ => panic!("expected History for --type {ty}"),
             }
@@ -775,15 +676,15 @@ mod clap_msg_type_wiring_tests {
         let s = Cli::try_parse_from(["welink", "search", "kw", "--type", "appmsg"])
             .expect("search --type appmsg");
         match s.command {
-            super::Commands::Search { msg_type, .. } => {
-                assert_eq!(msg_type.as_deref(), Some("appmsg"));
+            super::Commands::Search { args, .. } => {
+                assert_eq!(args.selection.filters.msg_type, Some("appmsg".parse().unwrap()));
             }
             _ => panic!("expected Search"),
         }
         let t = Cli::try_parse_from(["welink", "timeline", "--type", "57"]).expect("timeline --type 57");
         match t.command {
-            super::Commands::Timeline { msg_type, .. } => {
-                assert_eq!(msg_type.as_deref(), Some("57"));
+            super::Commands::Timeline { args, .. } => {
+                assert_eq!(args.selection.filters.msg_type, Some("57".parse().unwrap()));
             }
             _ => panic!("expected Timeline"),
         }
