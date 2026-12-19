@@ -36,7 +36,5 @@
     "type": "git",
     "url": "https://github.com/lichen-zeng/welink"
   },
-  "publishConfig": {
-    "access": "public"
-  }
+  "private": true
 }

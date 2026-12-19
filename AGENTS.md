@@ -26,9 +26,13 @@
 | Windows 代码用 trait method 忘 import trait | `use std::os::windows::process::CommandExt` 等 |
 | `#[cfg(windows)]` 里引用了未定义的函数 | 跨平台 check 会发现 |
 
-## Push 规则
+## 分支与版本管理
 
+- 所有操作系统共享一套源码和统一版本号。
+- `main` 为唯一长期稳定主线；日常开发在临时功能分支上进行，通过审阅后合入 `main`。
+- `legacy/v0.1` 保留为旧架构（`v0.1.0` / `v0.1.1`）归档，不强制推送、不重写历史。
+- 版本线：`v0.1.0` → `v0.1.1`（旧架构）→ `v0.2.0-dev.1`（品牌迁移开发版）→ `v0.2.0`（新架构初始正式版）→ `v0.2.1`+（功能增强）。
 - remote 名称：`origin` → `git@github.com:lichen-zeng/welink.git`（SSH）
 - 不要使用已 DMCA 的 `jackwener/wx-cli`
-- 每次 commit 后立刻 push（默认分支 `main`）
-- 打 tag 用 `git tag vX.Y.Z && git push origin vX.Y.Z`
+- 私有仓库定位：未经明确授权，不公开发布 npm 包或创建公开 Release
+- 打 tag 用 `git tag vX.Y.Z && git push origin vX.Y.Z`（须先完成确认与检查）

@@ -38,10 +38,12 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 
 ## Git 规则
 
-- 每次 commit 后必须 push（`git push origin main`）
+- `main` 为唯一长期稳定主线；日常开发使用临时功能分支，经审阅后合入 `main`
+- `legacy/v0.1` 保留旧架构归档，禁止强制推送或重写历史
 - 打 tag 前确认 `cargo check` 和 `cargo update --workspace` 都已完成
 - remote 使用 `origin` → `git@github.com:lichen-zeng/welink.git`（SSH）
 - 不要使用已 DMCA 的 `jackwener/wx-cli`
+- 私有仓库定位：未经明确授权，不公开发布 npm 包
 
 ## 平台兼容性检查清单
 
@@ -56,9 +58,9 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 
 ```
 check job（ubuntu）
-  └── cargo check --target linux-x86, linux-arm64, windows-x86
+  └── cargo check --target x86_64-unknown-linux-gnu
         ↓ 通过后
-build jobs（5平台并行）
-        ↓ 全部通过后
-publish-npm job
+build jobs（5平台并行，上传 GitHub Artifacts；tag 推送时上传 Release 资产）
 ```
+
+> npm 公开发布已停用（私有仓库定位，所有 `npm/**/package.json` 均已标记 `"private": true`）。

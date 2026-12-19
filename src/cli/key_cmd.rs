@@ -1,4 +1,4 @@
-//! `wx key` — 密钥管理（extract / list / set）
+//! `welink key` — 密钥管理（extract / list / set）
 
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -7,7 +7,7 @@ use crate::config;
 use crate::scanner::{self, KeyEntry};
 
 pub fn cmd_key_list(json: bool, show_secrets: bool) -> Result<()> {
-    let cfg = config::load_config().context("请先 wx init")?;
+    let cfg = config::load_config().context("请先 welink init")?;
     let content = std::fs::read_to_string(&cfg.keys_file)
         .with_context(|| format!("读取 {}", cfg.keys_file.display()))?;
     let v: serde_json::Value = serde_json::from_str(&content)?;
@@ -147,7 +147,7 @@ pub fn cmd_key_set(db_name: &str, enc_key: &str) -> Result<()> {
     if key.len() != 64 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("enc_key 必须是 64 位 hex");
     }
-    let cfg = config::load_config().context("请先 wx init")?;
+    let cfg = config::load_config().context("请先 welink init")?;
     let mut map: BTreeMap<String, serde_json::Value> = if cfg.keys_file.exists() {
         let content = std::fs::read_to_string(&cfg.keys_file)?;
         serde_json::from_str(&content).unwrap_or_default()
@@ -183,7 +183,7 @@ pub fn cmd_key_set(db_name: &str, enc_key: &str) -> Result<()> {
         }
         Ok(resp) => {
             eprintln!(
-                "daemon 热重载失败: {}；请执行 wx daemon restart",
+                "daemon 热重载失败: {}；请执行 welink daemon restart",
                 resp.error.unwrap_or_default()
             );
         }

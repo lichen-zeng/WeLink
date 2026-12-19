@@ -5,6 +5,8 @@ description: "微令 · WeLink — 从本地微信数据库查询聊天记录、
 
 # 微令 · WeLink
 
+> **环境隔离说明**：本 Skill 仅调用 `welink` 命令并读取 `~/.welink/` 与 `welink-daemon`。如本机同时安装了原版 `wx-cli-again`（命令 `wx`、目录 `~/.wx-cli/`），请**始终显式调用 `welink`**，切勿误调用 `wx` 或读写 `~/.wx-cli/`。
+
 ## Triggers
 
 - 查微信聊天记录
@@ -23,7 +25,7 @@ description: "微令 · WeLink — 从本地微信数据库查询聊天记录、
 - macOS（Apple Silicon / Intel）、Linux 或 Windows
 - 微信桌面版 4.x 已安装并**登录**
 - Node.js >= 14（npm 安装）或 curl / 源码构建
-- 首次 `wx init` 需要提升权限（macOS/Linux: `sudo`；Windows: 管理员）
+- 首次 `welink init` 需要提升权限（macOS/Linux: `sudo`；Windows: 管理员）
 
 ### macOS 新用户注意（常见误区）
 
@@ -69,13 +71,13 @@ cd /path/to/welink && git pull && cargo build --release && cp target/release/wel
 2. 在**本机 GUI Terminal** 执行：
 
 ```bash
-sudo wx init
+sudo welink init
 ```
 
 3. 若缺分片密钥（`unknown_shards` / 匹配数过低），加长 LLDB hook，并在等待期间点开相关聊天：
 
 ```bash
-sudo wx key extract --hook-seconds 90
+sudo welink key extract --hook-seconds 90
 ```
 
 `welink init` 会：检测数据目录 → 内存扫描 + LLDB hook 取 per-DB 密钥 → 写入 `~/.welink/config.json` 与 `all_keys.json`。
@@ -85,13 +87,13 @@ sudo wx key extract --hook-seconds 90
 ### Linux
 
 ```bash
-sudo wx init
+sudo welink init
 ```
 
 ### Windows（管理员 PowerShell）
 
 ```powershell
-wx init
+welink init
 ```
 
 初始化完成后，后续查询**无需 sudo**，daemon 在首次调用时自动启动；日常查询**不要求微信进程一直运行**。
@@ -99,11 +101,11 @@ wx init
 预检：
 
 ```bash
-wx doctor --json
-wx key list --json
+welink doctor --json
+welink key list --json
 ```
 
-缺关键分片时**只**推荐：`sudo wx key extract --hook-seconds 90`（等待期间点开相关聊天）。不要循环 `init --force`。
+缺关键分片时**只**推荐：`sudo welink key extract --hook-seconds 90`（等待期间点开相关聊天）。不要循环 `init --force`。
 
 ---
 
@@ -172,7 +174,7 @@ welink search "会议" --in "工作群" --since 2026-01-01
 
 其中：
 
-- `status = possibly_stale_unknown_shards`：磁盘上出现 daemon 不认识的新 `message_N.db`，先跑 `sudo wx key extract --hook-seconds 90`
+- `status = possibly_stale_unknown_shards`：磁盘上出现 daemon 不认识的新 `message_N.db`，先跑 `sudo welink key extract --hook-seconds 90`
 - `status = possibly_stale`：`session.db` 记录的最新时间明显领先于本次查到的最新消息，结果可能漏消息
 - `status = windowed`：这次查询本来就是窗口化/过滤后的局部视图，不应把它当作"全量最新状态"
 - `--with-meta`：额外返回 `per_shard_latest` / `cache_mode_per_shard`
@@ -267,13 +269,13 @@ welink biz-articles --since 2026-05-10 --json | jq '.[].url'
 
 ```bash
 # 1) 先列出图片附件，拿到不透明的 attachment_id
-wx attachments "张三"
-wx attachments "AI群" --kind image -n 100
-wx attachments "AI群" --since 2026-04-01 --until 2026-04-15
+welink attachments "张三"
+welink attachments "AI群" --kind image -n 100
+welink attachments "AI群" --since 2026-04-01 --until 2026-04-15
 
 # 2) 用 attachment_id 把单个资源解密写到指定路径
-wx extract <attachment_id> -o ~/Desktop/photo.jpg
-wx extract <attachment_id> -o /tmp/x.jpg --overwrite
+welink extract <attachment_id> -o ~/Desktop/photo.jpg
+welink extract <attachment_id> -o /tmp/x.jpg --overwrite
 ```
 
 `attachments` 输出每条带：`attachment_id` / `kind`（当前固定 `image`）/ `type` / `local_id` / `timestamp` / `time`，群聊里另带 `sender` 和稳定身份三件套（同上文）。命令名保留成 `attachments` 是为了后续扩到其他附件类型时不 break CLI。
@@ -363,10 +365,10 @@ CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确
 
 **是不是必须 ad-hoc 重签微信？**：默认不需要。只有 SSH / 无 GUI 且 attach 失败时才考虑，且有副作用。
 
-**微信重启后密钥失效 / 新分片没 key**：重新运行 `sudo wx key extract --hook-seconds 90`（微信必须正在运行；等待期间点开相关聊天）。
+**微信重启后密钥失效 / 新分片没 key**：重新运行 `sudo welink key extract --hook-seconds 90`（微信必须正在运行；等待期间点开相关聊天）。
 
-**daemon 无响应**：`wx daemon stop` 后重新调用任意命令自动重启。
+**daemon 无响应**：`welink daemon stop` 后重新调用任意命令自动重启。
 
-**找不到聊天**：用 `wx contacts --query` 确认昵称/备注名，或用微信 ID 直接查询。
+**找不到聊天**：用 `welink contacts --query` 确认昵称/备注名，或用微信 ID 直接查询。
 
-**为什么只能获取 500 条消息？**：这是默认输出条数，不是硬限制。显式传 `-n` 即可，例如 `wx history "张三" -n 2000` 或 `wx export "张三" -n 2000 -o chat.md`。
+**为什么只能获取 500 条消息？**：这是默认输出条数，不是硬限制。显式传 `-n` 即可，例如 `welink history "张三" -n 2000` 或 `welink export "张三" -n 2000 -o chat.md`。

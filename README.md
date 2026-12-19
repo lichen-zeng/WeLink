@@ -124,10 +124,10 @@ curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh 
 
 | | macOS 新用户 |
 |--|--|
-| **需要** | 微信 4.x 已安装并**登录**；从**本机 GUI Terminal**（Terminal.app / iTerm 等，不要用 SSH）执行 `sudo wx init` |
+| **需要** | 微信 4.x 已安装并**登录**；从**本机 GUI Terminal**（Terminal.app / iTerm 等，不要用 SSH）执行 `sudo welink init` |
 | **不需要** | **关闭 SIP** |
 | **不需要** | 预先 `codesign` / ad-hoc **重签微信**（默认路径不会改 WeChat.app） |
-| **init 之后** | 日常 `wx sessions` / `history` 等**无需 sudo**，也**不要求微信一直开着** |
+| **init 之后** | 日常 `welink sessions` / `history` 等**无需 sudo**，也**不要求微信一直开着** |
 
 ### 初始化（只需一次）
 
@@ -137,13 +137,13 @@ curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh 
 
 ```bash
 # 必须：本机 GUI Terminal + sudo（系统可能提示授予「开发者工具」权限，请允许）
-sudo wx init
+sudo welink init
 
 # 若提示缺分片密钥 / meta.unknown_shards 非空：加长 hook，等待期间在微信里点开相关聊天
-sudo wx key extract --hook-seconds 90
+sudo welink key extract --hook-seconds 90
 ```
 
-`wx init` 两阶段取密钥（**都不依赖关 SIP**）：
+`welink init` 两阶段取密钥（**都不依赖关 SIP**）：
 
 1. 进程内存扫描（`x'key+salt'` + salt 邻接）
 2. LLDB hook `CCCryptorCreate`，补齐尚未加载进内存的 per-DB AES key
@@ -157,31 +157,31 @@ sudo wx key extract --hook-seconds 90
 **Linux**
 
 ```bash
-sudo wx init
+sudo welink init
 ```
 
 **Windows**（以管理员身份运行 PowerShell）
 
 ```powershell
-wx init
+welink init
 ```
 
 ### 验证
 
 ```bash
-wx --version
-wx doctor          # 密钥 / 分片 / SQLCipher 健康检查
-wx sessions
+welink --version
+welink doctor          # 密钥 / 分片 / SQLCipher 健康检查
+welink sessions
 ```
 
-能看到最近会话且 `wx doctor` 关键项通过即表示正常。daemon 在首次查询时自动启动。
+能看到最近会话且 `welink doctor` 关键项通过即表示正常。daemon 在首次查询时自动启动。
 
 若 `doctor` 提示关键分片缺密钥，或 `meta.unknown_shards` 非空：
 
 ```bash
-sudo wx key extract --hook-seconds 90
+sudo welink key extract --hook-seconds 90
 # 等待期间在微信里打开相关聊天（冷分片可能需触发加载）
-wx doctor
+welink doctor
 ```
 
 ---
@@ -191,14 +191,14 @@ wx doctor
 ### 诊断与密钥
 
 ```bash
-wx doctor                                 # 环境 / 密钥 / 分片检查
-wx doctor --fix --json                   # JSON + 修复建议
-wx key list                               # 已有密钥与缺失覆盖
-wx key extract --hook-seconds 90          # 建议：sudo wx key extract --hook-seconds 90
-wx key set message/message_1.db <64hex>   # 手动写入并校验
+welink doctor                                 # 环境 / 密钥 / 分片检查
+welink doctor --fix --json                   # JSON + 修复建议
+welink key list                               # 已有密钥与缺失覆盖
+welink key extract --hook-seconds 90          # 建议：sudo welink key extract --hook-seconds 90
+welink key set message/message_1.db <64hex>   # 手动写入并校验
 ```
 
-补密钥统一用 **`sudo wx key extract --hook-seconds 90`**（不要用裸的 `wx init --force` 当主路径）。  
+补密钥统一用 **`sudo welink key extract --hook-seconds 90`**（不要用裸的 `welink init --force` 当主路径）。  
 取钥**不需要关闭 SIP**；需本机 GUI Terminal +（Hardened Runtime 包）sudo。
 
 ### 消息
@@ -233,7 +233,7 @@ welink search "会议" --in "工作群" --since 2026-01-01
 `history` / `search` / `sessions` / `unread` / `new-messages` / `stats` / `attachments` 现在都会附带 `meta`：
 
 - `status`: `ok` / `possibly_stale` / `possibly_stale_unknown_shards` / `windowed`
-- `unknown_shards`: 磁盘上存在、但 daemon 当前没有 key 的 `message_N.db` 分片；非空时应先跑 `sudo wx key extract --hook-seconds 90`
+- `unknown_shards`: 磁盘上存在、但 daemon 当前没有 key 的 `message_N.db` 分片；非空时应先跑 `sudo welink key extract --hook-seconds 90`
 - `chat_latest_timestamp` / `chat_latest_db`: 当前命中数据里最新一条消息的时间和分片来源
 - `session_last_timestamp`: `session.db` 里 WeChat 自己记录的最新时间；如果明显领先于 `chat_latest_timestamp`，说明结果可能漏了消息
 
@@ -290,13 +290,13 @@ welink biz-articles --json | jq '.[].url'             # 下游消费 URL
 
 ```bash
 # 1) 列出会话里的图片附件，先拿到不透明的 attachment_id
-wx attachments "张三"
-wx attachments "AI群" --kind image -n 100
-wx attachments "AI群" --since 2026-04-01 --until 2026-04-15
+welink attachments "张三"
+welink attachments "AI群" --kind image -n 100
+welink attachments "AI群" --since 2026-04-01 --until 2026-04-15
 
 # 2) 把单个 attachment_id 解密写出去（扩展名建议保留 .jpg / .mp4 等）
-wx extract <attachment_id> -o ~/Desktop/photo.jpg
-wx extract <attachment_id> -o /tmp/x.jpg --overwrite
+welink extract <attachment_id> -o ~/Desktop/photo.jpg
+welink extract <attachment_id> -o /tmp/x.jpg --overwrite
 ```
 
 `attachments` 输出每条带：`attachment_id` / `kind` / `type` / `local_id` / `timestamp` / `time`，群聊里还有 `sender` 以及稳定身份三件套 `sender_username` / `sender_contact_display` / `sender_group_nickname`（语义同 `history` / `search` / `new-messages`：`sender_username` 是 wxid，用于两个同名成员之间的稳定区分；解析不到 wxid 时这三字段不输出）。当前 `kind` 固定为 `image`；命令名保留成 `attachments` 是为了后续扩到其他附件类型时不 break CLI。
@@ -411,17 +411,28 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 | 问题 | 处理 |
 |------|------|
-| `meta.unknown_shards` / doctor 缺关键分片 | `sudo wx key extract --hook-seconds 90`，等待时打开相关聊天 |
-| `wx --version` 偏旧 | `git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx` |
+| `meta.unknown_shards` / doctor 缺关键分片 | `sudo welink key extract --hook-seconds 90`，等待时打开相关聊天 |
+| `welink --version` 偏旧 | `git pull && cargo build --release && cp target/release/welink ~/.local/bin/welink` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
-| daemon 无响应 | `wx daemon stop` 后任意查询会自动重启 |
+| daemon 无响应 | `welink daemon stop` 后任意查询会自动重启 |
 
 ---
 
-## 致谢
+## 从 v0.1.x 升级与发行说明
 
-本项目受 [ylytdeng/wechat-decrypt](https://github.com/ylytdeng/wechat-decrypt) 启发，在其基础上进行了重新设计与实现。感谢原作者的研究与探索。
+- **版本规划**：`v0.1.0` / `v0.1.1` 为旧架构正式版本（已归档至 `legacy/v0.1` 分支）；`v0.2.0-dev.1` 为新架构品牌迁移开发版本；计划中的 `v0.2.0` 为新架构初始基线，后续功能增强自 `v0.2.1` 开始。
+- **自动更新兼容性**：旧版 `v0.1.1` 的 `welink update` 仅识别带版本号的压缩包 `welink-v0.2.0-macos-arm64.tar.gz`（含 `SKILL.md` 及摘要校验）；新架构发行构建产出裸二进制 `welink-macos-arm64`、`welink-windows-x86_64.exe` 等，且本阶段暂不提供 `update` 子命令，因此 **v0.1.1 无法通过自动更新原地升级到 v0.2.0**。
+- **配置目录隔离**：新架构统一使用 `~/.welink/` 与 `welink-daemon`，与旧版 `v0.1.x` 的平台目录（`AppPaths`）及原版 `wx-cli-again`（`~/.wx-cli/`）相互独立。
+- **私有仓库与 npm**：当前仓库为私有仓库，无公开发布至 npm registry 的计划；CI 中的 npm 发布任务已停用，所有 `npm/` 包元数据均已标记 `"private": true`。
+
+---
+
+## 致谢与许可证
+
+本项目 `v0.2.0` 新架构基于 [jackwener/wx-cli-again](https://github.com/jackwener/wx-cli-again)（`v0.6.4`，提交 `8999a6d624404c6870294446a31f3a44f991d23c`）在 Apache-2.0 许可证下迁移品牌而来，原始版权归上游作者所有，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+
+上游项目同时受 [ylytdeng/wechat-decrypt](https://github.com/ylytdeng/wechat-decrypt) 启发，感谢原作者的研究与探索。
 
 ---
 
