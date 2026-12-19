@@ -5,7 +5,7 @@ description: "微令 · WeLink — 从本地微信数据库查询聊天记录、
 
 # 微令 · WeLink
 
-> **环境隔离说明**：本 Skill 仅调用 `welink` 命令并读取 `~/.welink/` 与 `welink-daemon`。如本机同时安装了原版 `wx-cli-again`（命令 `wx`、目录 `~/.wx-cli/`），请**始终显式调用 `welink`**，切勿误调用 `wx` 或读写 `~/.wx-cli/`。
+> **环境隔离**。只调用 `welink`，不要调用 `wx` 或读写 `~/.wx-cli/`。当前工作目录和程序所在目录中的 `config.json` 优先于 `~/.welink/config.json`。若发现来源不明或属于其他工具的同名配置，停止查询并提醒用户，不要输出配置内容。
 
 ## Triggers
 
@@ -24,7 +24,7 @@ description: "微令 · WeLink — 从本地微信数据库查询聊天记录、
 
 - macOS（Apple Silicon / Intel）、Linux 或 Windows
 - 微信桌面版 4.x 已安装并**登录**
-- Node.js >= 14（npm 安装）或 curl / 源码构建
+- 当前项目没有公开 npm 发行包，运行原生程序不依赖 Node.js。
 - 首次 `welink init` 需要提升权限（macOS/Linux: `sudo`；Windows: 管理员）
 
 ### macOS 新用户注意（常见误区）
@@ -58,7 +58,7 @@ cd /path/to/welink && git pull && cargo build --release && cp target/release/wel
 ### 其他
 
 - 有 `gh` 权限时：`gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink`
-- **不要**依赖公开 npm `@jackwener/wx-cli`（registry 上可能是旧版本）
+- `@jackwener/wx-cli` 属于上游项目，不能代替 WeLink。
 - 匿名 curl `install.sh` 在 private 仓库下会 404
 
 ---

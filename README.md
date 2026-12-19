@@ -57,7 +57,7 @@ cargo build --release
 # 安装到用户 PATH（覆盖旧版）
 mkdir -p ~/.local/bin
 cp target/release/welink ~/.local/bin/welink
-welink --version   # 应显示当前 Cargo.toml 版本，如 0.2.0-dev.1
+welink --version   # 应显示当前 Cargo.toml 版本，如 0.2.0
 ```
 
 Windows：
@@ -112,7 +112,7 @@ curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh 
 
 **npm**
 
-历史包名 `@jackwener/wx-cli` 仍存在于 npm，但公开 registry 上的版本可能严重滞后，**不要**当作当前主安装路径。
+WeLink 没有公开的 npm 发行包。`@jackwener/wx-cli` 属于上游项目。
 
 </details>
 
@@ -423,7 +423,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 - **版本规划**：`v0.1.0` / `v0.1.1` 为旧架构正式版本（已归档至 `legacy/v0.1` 分支）；`v0.2.0-dev.1` 为新架构品牌迁移开发版本；计划中的 `v0.2.0` 为新架构初始基线，后续功能增强自 `v0.2.1` 开始。
 - **自动更新兼容性**：旧版 `v0.1.1` 的 `welink update` 仅识别带版本号的压缩包 `welink-v0.2.0-macos-arm64.tar.gz`（含 `SKILL.md` 及摘要校验）；新架构发行构建产出裸二进制 `welink-macos-arm64`、`welink-windows-x86_64.exe` 等，且本阶段暂不提供 `update` 子命令，因此 **v0.1.1 无法通过自动更新原地升级到 v0.2.0**。
-- **配置目录隔离**：新架构统一使用 `~/.welink/` 与 `welink-daemon`，与旧版 `v0.1.x` 的平台目录（`AppPaths`）及原版 `wx-cli-again`（`~/.wx-cli/`）相互独立。
+- **配置文件优先级**。WeLink 依次查找当前工作目录、可执行文件所在目录和 `~/.welink/` 中的 `config.json`，使用第一份存在的文件。虽然用户目录和后台服务名称与 `wx-cli-again` 分开，前两个目录中的同名配置仍可能被两者共用。请勿在不可信的项目目录中运行查询。
 - **私有仓库与 npm**：当前仓库为私有仓库，无公开发布至 npm registry 的计划；CI 中的 npm 发布任务已停用，所有 `npm/` 包元数据均已标记 `"private": true`。
 
 ---
