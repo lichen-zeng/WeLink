@@ -30,4 +30,5 @@ jobs:
           targets: ${{ matrix.target }}
       - run: cargo check --locked --target ${{ matrix.target }}
       - name: Synthetic query and CLI tests
-        run: cargo test --locked --target ${{ matrix.target }} --bin welink -- daemon::query:: cli::history:: cli::clap_msg_type_wiring_tests:: cli::selection:: cli::watch:: cli::export:: cli::output:: ipc::
+        run: >-
+          cargo test --locked --target ${{ matrix.target }} --bin welink -- daemon::query:: cli::history:: cli::clap_msg_type_wiring_tests:: cli::selection:: cli::watch:: cli::export:: cli::output:: ipc::
