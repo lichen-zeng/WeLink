@@ -53,7 +53,7 @@ welink --version
 
 ### 第 2 步：确认 GitHub 访问权限
 
-仓库为私有，下载发布包需要有仓库读权限的 GitHub 账号：
+仓库为私有时，下载发布包需要有仓库读权限的 GitHub 账号（仓库公开后可跳过此步，脚本和 `welink update` 会自动匿名下载）：
 
 ```bash
 gh auth status
@@ -168,7 +168,7 @@ welink key list --json
 
 ### 会话与消息
 
-以下示例适用于 `v0.2.1-dev.5`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
+以下示例适用于 `v0.2.1`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
 
 ```bash
 # 最近 20 个会话

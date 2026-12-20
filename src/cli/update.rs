@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 use crate::cli::transport;
 
 const REPO: &str = "lichen-zeng/welink";
+/// 调试 / fork 用：覆盖发布仓库（格式 owner/name）。
+const REPO_ENV: &str = "WELINK_UPDATE_REPO";
 const API_BASE: &str = "https://api.github.com";
 const JSON_ACCEPT: &str = "application/vnd.github+json";
 const BINARY_ACCEPT: &str = "application/octet-stream";
@@ -100,7 +102,7 @@ fn run_update(check: bool, force: bool, json: bool) -> Result<()> {
     }
 
     if !json {
-        eprintln!("正在查询 {} 的最新正式版…", REPO);
+        eprintln!("正在查询 {} 的最新正式版…", repo());
     }
     let (source, release) = Source::latest_release()?;
     let latest = release_version(&release)?;
@@ -126,7 +128,7 @@ fn run_update(check: bool, force: bool, json: bool) -> Result<()> {
             "当前平台（{}-{}）没有预编译的发布包，请从 https://github.com/{}/releases 获取，或从源码构建",
             std::env::consts::OS,
             std::env::consts::ARCH,
-            REPO
+            repo()
         )
     })?;
     let asset = release
@@ -320,25 +322,31 @@ enum Source {
 }
 
 impl Source {
+    /// 依次尝试 token → gh → 匿名访问，第一个成功的来源同时用于下载。
+    ///
+    /// 私有仓库：token 或 gh 有权限即可；公开仓库：即使 token 无关或 gh 未登录，
+    /// 也会回落到匿名访问。全部失败时汇总每种方式的原因。
     fn latest_release() -> Result<(Source, Release)> {
-        let endpoint = format!("repos/{REPO}/releases/latest");
+        let endpoint = format!("repos/{}/releases/latest", repo());
+        let mut failures: Vec<String> = Vec::new();
 
         if let Some(token) = env_token() {
             let source = Source::http(Some(token));
-            let release = source.fetch_json(&endpoint)?;
-            return Ok((source, release));
+            match source.fetch_json(&endpoint) {
+                Ok(release) => return Ok((source, release)),
+                Err(err) => failures.push(format!("GH_TOKEN / GITHUB_TOKEN：{err:#}")),
+            }
         }
 
-        let mut gh_error = None;
         match gh_api(&endpoint, JSON_ACCEPT).output() {
-            Ok(out) if out.status.success() => {
-                let release = serde_json::from_slice(&out.stdout)
-                    .context("无法解析 GitHub CLI 返回的发布信息")?;
-                return Ok((Source::Gh, release));
-            }
+            Ok(out) if out.status.success() => match serde_json::from_slice(&out.stdout) {
+                Ok(release) => return Ok((Source::Gh, release)),
+                Err(err) => failures.push(format!("GitHub CLI：无法解析返回的发布信息（{err}）")),
+            },
             Ok(out) => {
                 let stderr = String::from_utf8_lossy(&out.stderr);
-                gh_error = Some(stderr.lines().next().unwrap_or("").trim().to_string());
+                let first = stderr.lines().next().unwrap_or("").trim();
+                failures.push(format!("GitHub CLI：{first}"));
             }
             Err(_) => {} // 未安装 gh
         }
@@ -346,10 +354,11 @@ impl Source {
         let source = Source::http(None);
         match source.fetch_json(&endpoint) {
             Ok(release) => Ok((source, release)),
-            Err(err) => match gh_error {
-                Some(gh) if !gh.is_empty() => Err(err.context(format!("GitHub CLI 也未能访问：{gh}"))),
-                _ => Err(err),
-            },
+            Err(err) if failures.is_empty() => Err(err),
+            Err(err) => {
+                failures.push(format!("匿名访问：{err:#}"));
+                bail!("无法读取发布信息：\n  - {}", failures.join("\n  - "))
+            }
         }
     }
 
@@ -424,7 +433,7 @@ impl Source {
     }
 
     fn download(&self, asset: &Asset, file: &mut File) -> Result<()> {
-        let endpoint = format!("repos/{REPO}/releases/assets/{}", asset.id);
+        let endpoint = format!("repos/{}/releases/assets/{}", repo(), asset.id);
         match self {
             Source::Gh => {
                 let status = gh_api(&endpoint, BINARY_ACCEPT)
@@ -462,6 +471,27 @@ impl Source {
     }
 }
 
+fn repo() -> String {
+    match std::env::var(REPO_ENV) {
+        Ok(v) if is_valid_repo(v.trim()) => v.trim().to_string(),
+        _ => REPO.to_string(),
+    }
+}
+
+fn is_valid_repo(s: &str) -> bool {
+    let mut parts = s.split('/');
+    let ok = |p: Option<&str>| {
+        p.is_some_and(|p| {
+            !p.is_empty()
+                && p != "."
+                && p != ".."
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+    };
+    ok(parts.next()) && ok(parts.next()) && parts.next().is_none()
+}
+
 fn env_token() -> Option<String> {
     ["GH_TOKEN", "GITHUB_TOKEN"]
         .iter()
@@ -483,13 +513,13 @@ fn gh_api(endpoint: &str, accept: &str) -> Command {
 
 fn http_status_hint(code: u16, with_token: bool) -> String {
     let auth = if with_token {
-        "请确认 GH_TOKEN / GITHUB_TOKEN 对 lichen-zeng/welink 有 Contents 只读权限且未过期"
+        "请确认 GH_TOKEN / GITHUB_TOKEN 对该仓库有 Contents 只读权限且未过期"
     } else {
         "仓库为私有时，请先运行 `gh auth login` 登录有访问权限的 GitHub 账号，\
          或设置 GH_TOKEN（需 Contents 只读权限）后重试"
     };
     match code {
-        401 | 404 => format!("GitHub 返回 HTTP {code}，无法读取 {REPO} 的发布信息。{auth}"),
+        401 | 404 => format!("GitHub 返回 HTTP {code}，无法读取 {} 的发布信息。{auth}", repo()),
         403 | 429 => format!(
             "GitHub 返回 HTTP {code}（可能是权限不足或匿名请求超出频率限制）。{auth}"
         ),
@@ -891,6 +921,17 @@ mod tests {
         assert!(!looks_like_cargo_build(&p("/usr/local/bin/welink")));
         assert!(!looks_like_cargo_build(&p("/home/u/.local/bin/welink")));
         assert!(!looks_like_cargo_build(&p("/opt/release/welink")));
+    }
+
+    #[test]
+    fn repo_override_must_be_owner_slash_name() {
+        assert!(is_valid_repo("lichen-zeng/welink"));
+        assert!(is_valid_repo("a.b/c_d-e"));
+        assert!(!is_valid_repo("welink"));
+        assert!(!is_valid_repo("a/b/c"));
+        assert!(!is_valid_repo("a/"));
+        assert!(!is_valid_repo("../x"));
+        assert!(!is_valid_repo("a/b?x=1"));
     }
 
     #[test]

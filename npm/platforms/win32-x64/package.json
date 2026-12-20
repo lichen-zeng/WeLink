@@ -1,6 +1,6 @@
 {
   "name": "@lichen-zeng/welink-win32-x64",
-  "version": "0.2.1-dev.5",
+  "version": "0.2.1",
   "description": "welink binary for Windows x64",
   "os": [
     "win32"
