@@ -97,5 +97,5 @@ jobs:
         with:
           files: ${{ matrix.asset }}
 
-  # npm 公开发布已禁用：当前仓库为私有仓库，无公开发布至 npm registry 的计划。
+  # npm 发布已禁用：程序通过 GitHub Release 分发，Skill 通过 `npx skills add` 从 GitHub 安装。
   # 如需启用，必须由仓库所有者明确授权并调整 npm/ 下各 package.json 的 private 标记。

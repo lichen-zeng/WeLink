@@ -18,15 +18,15 @@
 > **🤖 不想自己敲命令？把下面这段话发给你的 AI Agent（Claude Code、Codex、Cursor 等），让它替你安装。**
 >
 > ```text
-> 请帮我在这台电脑上安装「微令 · WeLink」（GitHub 私有仓库 lichen-zeng/welink）。
-> 1. 用 GitHub CLI 读取安装说明：gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/SKILL.md
+> 请帮我在这台电脑上安装「微令 · WeLink」（GitHub 仓库 https://github.com/lichen-zeng/welink）。
+> 1. 阅读安装说明：https://raw.githubusercontent.com/lichen-zeng/welink/main/SKILL.md
 > 2. 按其中「安装」一节，为我的系统安装最新正式版 welink，并运行 welink --version 确认。
-> 3. 运行 npx skills add lichen-zeng/welink -g 把 WeLink Skill 装给你自己，以后我问微信相关的问题时直接调用 welink。
+> 3. 运行 npx skills add lichen-zeng/welink -g -y 把 WeLink Skill 装给你自己，以后我问微信相关的问题时直接调用 welink。
 > 4. 首次初始化需要管理员权限，还需要我登录微信：请把需要我亲自执行的命令和操作告诉我，不要替我输入密码。
 > 5. 我完成初始化后，运行 welink doctor 和 welink sessions -n 5 检查是否正常。
 > ```
 >
-> 仓库目前为私有，Agent 需要借助你电脑上**已登录且有仓库访问权限**的 GitHub CLI（先运行一次 `gh auth login`）。
+> 无需 GitHub 账号。第 3 步需要电脑上装有 [Node.js](https://nodejs.org/)（提供 `npx`）。
 
 ---
 
@@ -56,10 +56,6 @@ Agent 会自己调用 `welink` 查询、筛选、汇总，再把结果告诉你�
 
 ## 安装
 
-> **准备工作**：仓库 [lichen-zeng/welink](https://github.com/lichen-zeng/welink) 当前为 **private**，下载发布包需要有仓库访问权限的 GitHub 账号。推荐安装 [GitHub CLI](https://cli.github.com/) 并运行一次 `gh auth login`；也可以设置环境变量 `GH_TOKEN`（需 Contents 只读权限）。
->
-> 仓库公开后不再需要登录：macOS / Linux 可直接运行 `curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh | bash`，Windows 运行 `irm https://raw.githubusercontent.com/lichen-zeng/welink/main/install.ps1 | iex`。
-
 ### 方式一：让 AI Agent 安装（推荐）
 
 把[页首的提示词](#微令--welink)发给你的 Agent 即可。Agent 会读取 [`SKILL.md`](SKILL.md)，按下面的步骤完成安装，并在需要你操作的时候停下来。
@@ -69,13 +65,13 @@ Agent 会自己调用 `welink` 查询、筛选、汇总，再把结果告诉你�
 **macOS / Linux**：安装到 `~/.local/bin`，不需要 sudo。
 
 ```bash
-gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh | bash
 ```
 
 **Windows（PowerShell）**：安装到 `%LOCALAPPDATA%\welink` 并自动加入用户 PATH。
 
 ```powershell
-gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/install.ps1 | Out-String | Invoke-Expression
+irm https://raw.githubusercontent.com/lichen-zeng/welink/main/install.ps1 | iex
 ```
 
 脚本会自动识别平台，下载最新正式版，确认程序能运行后再安装。若提示 `~/.local/bin` 不在 PATH 中，按提示把它加入 `~/.zshrc` 或 `~/.bashrc`。想装到其他目录时，设置 `WELINK_INSTALL_DIR`，例如 `WELINK_INSTALL_DIR=/usr/local/bin`。
@@ -96,7 +92,7 @@ gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents
 ```bash
 # 以 Apple Silicon Mac 为例
 mkdir -p ~/.local/bin
-gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink --clobber
+curl -fL -o ~/.local/bin/welink https://github.com/lichen-zeng/welink/releases/latest/download/welink-macos-arm64
 chmod +x ~/.local/bin/welink
 welink --version
 ```
@@ -109,7 +105,7 @@ welink --version
 需要 Rust 工具链（[rustup](https://rustup.rs)）。
 
 ```bash
-git clone git@github.com:lichen-zeng/welink.git && cd welink
+git clone https://github.com/lichen-zeng/welink.git && cd welink
 cargo build --release
 mkdir -p ~/.local/bin
 cp target/release/welink ~/.local/bin/welink
@@ -129,7 +125,7 @@ welink update            # 下载并替换为最新正式版
 welink update --check    # 只检查有没有新版本
 ```
 
-- `welink update` 依次尝试环境变量 `GH_TOKEN` / `GITHUB_TOKEN`、已登录的 GitHub CLI 和匿名访问，使用第一种成功的方式。仓库为私有时需要前两种之一；仓库公开后无需任何凭据。
+- 无需 GitHub 账号。如果设置了 `GH_TOKEN` / `GITHUB_TOKEN` 或已登录 GitHub CLI，会优先使用它们（可避开匿名访问每小时 60 次的频率限制），失败时自动改为匿名访问。
 - 下载后会核对文件大小、GitHub 提供的 SHA-256 摘要，并运行新程序确认版本号，全部通过才替换。替换前会停止旧版 daemon，下次查询自动启动新版本。
 - 程序装在需要管理员权限的目录（如 `/usr/local/bin`）时，替换这一步会调用 `sudo`。Windows 上旧文件会改名为 `welink.exe.old`，下次运行时自动清理。
 - 开发版（如 `0.2.1-dev.5`）的版本号高于上一个正式版，因此会提示「无需更新」。加 `--force` 可强制重装最新正式版。
@@ -138,14 +134,21 @@ welink update --check    # 只检查有没有新版本
 
 ### AI Agent Skill
 
-通过 [skills CLI](https://github.com/vercel-labs/skills) 把 WeLink Skill 安装到 Claude Code、Cursor、Codex 等 agent：
+用 npm 自带的 `npx` 运行 [skills CLI](https://github.com/vercel-labs/skills)，即可把 WeLink Skill 安装到 Claude Code、Cursor、Codex 等 agent（需要 [Node.js](https://nodejs.org/)）：
 
 ```bash
 npx skills add lichen-zeng/welink        # 安装到当前项目
-npx skills add lichen-zeng/welink -g     # 全局安装
+npx skills add lichen-zeng/welink -g     # 安装到用户全局，所有项目可用
 ```
 
-安装后 agent 会自动读取 [`SKILL.md`](SKILL.md)，了解如何安装、初始化和调用 welink。仓库为私有时，需要本机 git 能访问该仓库（例如已运行 `gh auth setup-git`，或配置了 SSH key）。
+安装后 agent 会自动读取 [`SKILL.md`](SKILL.md)，了解如何安装、初始化和调用 welink。之后要同步最新版 Skill，重新运行同一条命令即可。
+
+不用 Node.js 时，也可以直接下载 Skill 文件放进 agent 的 skills 目录，例如 Claude Code：
+
+```bash
+mkdir -p ~/.claude/skills/welink
+curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/SKILL.md -o ~/.claude/skills/welink/SKILL.md
+```
 
 ---
 
@@ -475,7 +478,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 |------|------|
 | `meta.unknown_shards` / doctor 缺关键分片 | `sudo welink key extract --hook-seconds 90`，等待时打开相关聊天 |
 | `welink --version` 偏旧 | `welink update`；源码构建的程序用 `git pull && cargo build --release` |
-| `welink update` 提示 HTTP 404 / 401 | 仓库为私有：先 `gh auth login` 登录有权限的账号，或设置 `GH_TOKEN` |
+| `welink update` 提示 HTTP 403 / 429 | 匿名访问超出 GitHub 频率限制：稍后重试，或设置 `GH_TOKEN` |
 | `sudo welink` 提示找不到命令（Linux） | 改用 `sudo "$(command -v welink)" ...` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
@@ -488,7 +491,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 - **版本规划**：`v0.1.0` / `v0.1.1` 为旧架构正式版本（已归档至 `legacy/v0.1` 分支）；`v0.2.0-dev.1` 为新架构品牌迁移开发版本；`v0.2.0` 为新架构初始基线；`v0.2.1` 增加精确查询、筛选导出与 `welink update` 自更新。
 - **自动更新**：新架构从 `v0.2.1` 起提供 `welink update`，直接下载 Release 中的裸二进制（`welink-macos-arm64`、`welink-windows-x86_64.exe` 等）并校验 SHA-256。旧版 `v0.1.1` 的 `welink update` 只识别带版本号的压缩包（如 `welink-v0.2.0-macos-arm64.tar.gz`），`v0.2.0` 没有 `update` 命令，因此从这两个版本升级时，需要用[一行命令安装](#方式二一行命令安装)重新安装一次，之后即可使用 `welink update`。
 - **配置文件优先级**。WeLink 依次查找当前工作目录、可执行文件所在目录和 `~/.welink/` 中的 `config.json`，使用第一份存在的文件。虽然用户目录和后台服务名称与 `wx-cli-again` 分开，前两个目录中的同名配置仍可能被两者共用。请勿在不可信的项目目录中运行查询。
-- **私有仓库与 npm**：当前仓库为私有仓库，无公开发布至 npm registry 的计划；CI 中的 npm 发布任务已停用，所有 `npm/` 包元数据均已标记 `"private": true`。
+- **npm**：WeLink 程序本身不通过 npm 分发，请用上面的安装脚本或 Release 安装；npm 只用于通过 `npx skills` 安装 Skill。CI 中的 npm 发布任务已停用，`npm/` 下的包元数据均标记为 `"private": true`。
 
 ---
 

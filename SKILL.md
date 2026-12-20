@@ -25,7 +25,6 @@ description: "微令 · WeLink — 从本地微信数据库查询聊天记录、
 
 - macOS（Apple Silicon / Intel）、Linux 或 Windows
 - 微信桌面版 4.x 已安装并**登录**
-- 安装需要能访问私有仓库的 GitHub 账号（推荐已登录的 GitHub CLI `gh`），见下文「安装」
 - 当前项目没有公开 npm 发行包，运行原生程序不依赖 Node.js。
 - 首次 `welink init` 需要提升权限（macOS/Linux: `sudo`；Windows: 管理员）
 
@@ -40,7 +39,7 @@ description: "微令 · WeLink — 从本地微信数据库查询聊天记录、
 
 ## 安装
 
-源码仓库：[lichen-zeng/welink](https://github.com/lichen-zeng/welink)（当前 **private**）。Agent 按以下步骤操作即可，每一步都可以直接执行。
+源码仓库：[lichen-zeng/welink](https://github.com/lichen-zeng/welink)（公开，无需 GitHub 账号）。Agent 按以下步骤操作即可，每一步都可以直接执行。
 
 ### 第 1 步：检查是否已安装
 
@@ -51,36 +50,23 @@ welink --version
 - 能输出版本号，且 `welink update --help` 可用：运行 `welink update` 升级到最新正式版，然后跳到「初始化」。
 - 提示找不到命令，或版本为 `0.2.0` 及更早（没有 `update` 命令）：继续第 2 步。
 
-### 第 2 步：确认 GitHub 访问权限
-
-仓库为私有时，下载发布包需要有仓库读权限的 GitHub 账号（仓库公开后可跳过此步，脚本和 `welink update` 会自动匿名下载）：
-
-```bash
-gh auth status
-```
-
-- 显示已登录：继续第 3 步。
-- 未安装 `gh`：macOS 用 `brew install gh`，Windows 用 `winget install GitHub.cli`，Linux 参考 <https://cli.github.com/>。
-- 未登录：请用户在自己的终端里运行 `gh auth login`（需要浏览器交互，Agent 不要代为输入账号密码）。
-- 用户也可以提供 `GH_TOKEN` 环境变量（需 Contents 只读权限），安装脚本和 `welink update` 都会使用它。
-
-### 第 3 步：运行安装脚本
+### 第 2 步：运行安装脚本
 
 **macOS / Linux**：默认安装到 `~/.local/bin/welink`，无需 sudo。
 
 ```bash
-gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh | bash
 ```
 
 **Windows（PowerShell）**：安装到 `%LOCALAPPDATA%\welink\welink.exe`，并加入用户 PATH。
 
 ```powershell
-gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/install.ps1 | Out-String | Invoke-Expression
+irm https://raw.githubusercontent.com/lichen-zeng/welink/main/install.ps1 | iex
 ```
 
-脚本会自动选择平台对应的发布包（macOS arm64 / x86_64、Linux x86_64 / arm64、Windows x86_64），确认程序能运行后再安装。需要装到其他目录时设置 `WELINK_INSTALL_DIR`。
+脚本会自动选择平台对应的发布包（macOS arm64 / x86_64、Linux x86_64 / arm64、Windows x86_64），确认程序能运行后再安装。需要装到其他目录时设置 `WELINK_INSTALL_DIR`。下载失败时多为网络问题，可设置 `HTTPS_PROXY` 后重试。
 
-### 第 4 步：确认 PATH
+### 第 3 步：确认 PATH
 
 ```bash
 welink --version
@@ -88,27 +74,33 @@ welink --version
 
 找不到命令时，若脚本提示 `~/.local/bin` 不在 PATH 中，把 `export PATH="$HOME/.local/bin:$PATH"` 追加到用户的 `~/.zshrc`（macOS 默认）或 `~/.bashrc`，并在当前会话里也执行一次。Windows 新开一个 PowerShell 窗口即可生效。
 
-### 第 5 步：安装 Skill（可选）
+### 第 4 步：安装 Skill（可选）
+
+用 npm 的 `npx` 运行 skills CLI（需要 Node.js）：
 
 ```bash
-npx skills add lichen-zeng/welink -g
+npx skills add lichen-zeng/welink -g -y
 ```
 
-这样以后用户问到微信相关的问题时，Agent 会自动读取本文件。私有仓库需要本机 git 能访问它（例如运行过 `gh auth setup-git`）。
+这样以后用户问到微信相关的问题时，Agent 会自动读取本文件。重新运行同一条命令即可同步最新版 Skill。没有 Node.js 时，可以直接下载本文件到 agent 的 skills 目录，例如 Claude Code：
+
+```bash
+mkdir -p ~/.claude/skills/welink && curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/SKILL.md -o ~/.claude/skills/welink/SKILL.md
+```
 
 ### 更新
 
 ```bash
 welink update --check    # 只检查版本
-welink update            # 升级到最新正式版（需要 gh 已登录或 GH_TOKEN）
+welink update            # 升级到最新正式版
 ```
 
-`welink update` 会校验 SHA-256 和版本号后再替换，并自动停止旧版 daemon。开发版（如 `0.2.1-dev.5`）高于上一个正式版时会提示无需更新。若提示 HTTP 404 / 401，按第 2 步处理凭据。
+`welink update` 会校验 SHA-256 和版本号后再替换，并自动停止旧版 daemon。开发版（如 `0.2.1-dev.5`）高于上一个正式版时会提示无需更新。若提示 HTTP 403 / 429，是匿名访问超出了 GitHub 频率限制，稍后重试或设置 `GH_TOKEN` 即可。
 
 ### 其他安装方式
 
-- 手动下载：`gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink --clobber && chmod +x ~/.local/bin/welink`（按平台替换文件名）。
-- 从源码构建（需要 Rust）：`git clone git@github.com:lichen-zeng/welink.git && cd welink && cargo build --release`，再把 `target/release/welink` 复制到 PATH 中的目录。源码构建的程序用 `git pull && cargo build --release` 升级。
+- 手动下载：`curl -fL -o ~/.local/bin/welink https://github.com/lichen-zeng/welink/releases/latest/download/welink-macos-arm64 && chmod +x ~/.local/bin/welink`（按平台替换文件名：`welink-macos-x86_64`、`welink-linux-x86_64`、`welink-linux-arm64`、`welink-windows-x86_64.exe`）。
+- 从源码构建（需要 Rust）：`git clone https://github.com/lichen-zeng/welink.git && cd welink && cargo build --release`，再把 `target/release/welink` 复制到 PATH 中的目录。源码构建的程序用 `git pull && cargo build --release` 升级。
 - `@jackwener/wx-cli` 属于上游项目，不能代替 WeLink。
 
 ---
@@ -452,9 +444,9 @@ CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确
 
 **微信重启后密钥失效 / 新分片没 key**：重新运行 `sudo welink key extract --hook-seconds 90`（微信必须正在运行；等待期间点开相关聊天）。
 
-**`welink` 版本偏旧 / 缺少新命令**：运行 `welink update`。`v0.2.0` 及更早版本没有 `update` 命令，按「安装」第 3 步重新安装。
+**`welink` 版本偏旧 / 缺少新命令**：运行 `welink update`。`v0.2.0` 及更早版本没有 `update` 命令，按「安装」第 2 步重新安装。
 
-**`welink update` 提示 HTTP 404 / 401**：仓库为私有，需要用户运行 `gh auth login`，或提供 `GH_TOKEN`。
+**`welink update` 提示 HTTP 403 / 429**：匿名访问超出 GitHub 频率限制，稍后重试，或设置 `GH_TOKEN`。
 
 **daemon 无响应**：`welink daemon stop` 后重新调用任意命令自动重启。
 

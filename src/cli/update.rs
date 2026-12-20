@@ -4,8 +4,8 @@
 //! → 核对大小与 GitHub 提供的 SHA-256 → 运行新程序的 `--version` 确认版本号
 //! → 停止旧版 daemon → 原子替换。任何一步失败都会放弃更新，旧程序保持不变。
 //!
-//! 凭据顺序：`GH_TOKEN` / `GITHUB_TOKEN` 环境变量 → 已登录的 GitHub CLI（`gh`）→ 匿名访问。
-//! 仓库为私有时，匿名访问会得到 404，需要前两种方式之一。
+//! 仓库公开，匿名访问即可。若设置了 `GH_TOKEN` / `GITHUB_TOKEN` 或已登录 GitHub CLI（`gh`），
+//! 会优先使用它们以避开匿名频率限制，失败时自动回落到匿名访问。
 
 use anyhow::{bail, Context, Result};
 use semver::Version;
@@ -324,8 +324,7 @@ enum Source {
 impl Source {
     /// 依次尝试 token → gh → 匿名访问，第一个成功的来源同时用于下载。
     ///
-    /// 私有仓库：token 或 gh 有权限即可；公开仓库：即使 token 无关或 gh 未登录，
-    /// 也会回落到匿名访问。全部失败时汇总每种方式的原因。
+    /// 即使 token 无关 / 过期或 gh 未登录，也会回落到匿名访问。全部失败时汇总每种方式的原因。
     fn latest_release() -> Result<(Source, Release)> {
         let endpoint = format!("repos/{}/releases/latest", repo());
         let mut failures: Vec<String> = Vec::new();
@@ -512,16 +511,18 @@ fn gh_api(endpoint: &str, accept: &str) -> Command {
 }
 
 fn http_status_hint(code: u16, with_token: bool) -> String {
-    let auth = if with_token {
-        "请确认 GH_TOKEN / GITHUB_TOKEN 对该仓库有 Contents 只读权限且未过期"
-    } else {
-        "仓库为私有时，请先运行 `gh auth login` 登录有访问权限的 GitHub 账号，\
-         或设置 GH_TOKEN（需 Contents 只读权限）后重试"
-    };
-    match code {
-        401 | 404 => format!("GitHub 返回 HTTP {code}，无法读取 {} 的发布信息。{auth}", repo()),
-        403 | 429 => format!(
-            "GitHub 返回 HTTP {code}（可能是权限不足或匿名请求超出频率限制）。{auth}"
+    match (code, with_token) {
+        (401 | 403 | 404, true) => format!(
+            "GitHub 返回 HTTP {code}。请确认 GH_TOKEN / GITHUB_TOKEN 有效且未过期，或取消设置后匿名重试"
+        ),
+        (404, false) => format!(
+            "GitHub 返回 HTTP 404，找不到 {} 的正式版发布信息，请稍后重试或访问 https://github.com/{}/releases",
+            repo(),
+            repo()
+        ),
+        (403 | 429, false) => format!(
+            "GitHub 返回 HTTP {code}，匿名访问可能超出了频率限制（每小时 60 次）。\
+             请稍后重试，或设置 GH_TOKEN 后重试"
         ),
         _ => format!("GitHub 返回 HTTP {code}，请稍后重试"),
     }
@@ -935,10 +936,11 @@ mod tests {
     }
 
     #[test]
-    fn http_hints_point_to_credentials() {
-        assert!(http_status_hint(404, false).contains("gh auth login"));
+    fn http_hints_match_failure_cause() {
+        assert!(http_status_hint(404, false).contains("/releases"));
         assert!(http_status_hint(401, true).contains("GH_TOKEN"));
         assert!(http_status_hint(403, false).contains("频率限制"));
+        assert!(http_status_hint(429, false).contains("GH_TOKEN"));
         assert!(http_status_hint(502, false).contains("稍后重试"));
     }
 }

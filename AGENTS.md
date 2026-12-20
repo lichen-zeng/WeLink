@@ -34,5 +34,5 @@
 - 版本线：`v0.1.0` → `v0.1.1`（旧架构）→ `v0.2.0-dev.1`（品牌迁移开发版）→ `v0.2.0`（新架构初始正式版）→ `v0.2.1`+（功能增强）。
 - remote 名称：`origin` → `git@github.com:lichen-zeng/welink.git`（SSH）
 - 不要使用已 DMCA 的 `jackwener/wx-cli`
-- 私有仓库定位：未经明确授权，不公开发布 npm 包或创建公开 Release
+- 仓库已公开：正式版通过 GitHub Release 发布；未经明确授权，不发布 npm 包（Skill 通过 `npx skills add lichen-zeng/welink` 直接从 GitHub 安装）
 - 打 tag 用 `git tag vX.Y.Z && git push origin vX.Y.Z`（须先完成确认与检查）

@@ -43,7 +43,7 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 - 打 tag 前确认 `cargo check` 和 `cargo update --workspace` 都已完成
 - remote 使用 `origin` → `git@github.com:lichen-zeng/welink.git`（SSH）
 - 不要使用已 DMCA 的 `jackwener/wx-cli`
-- 私有仓库定位：未经明确授权，不公开发布 npm 包
+- 仓库已公开：未经明确授权，不发布 npm 包（Skill 通过 `npx skills add` 直接从 GitHub 安装）
 
 ## 平台兼容性检查清单
 
@@ -63,4 +63,4 @@ check job（ubuntu）
 build jobs（5平台并行，上传 GitHub Artifacts；tag 推送时上传 Release 资产）
 ```
 
-> npm 公开发布已停用（私有仓库定位，所有 `npm/**/package.json` 均已标记 `"private": true`）。
+> npm 发布已停用（所有 `npm/**/package.json` 均已标记 `"private": true`），程序通过 GitHub Release 分发。

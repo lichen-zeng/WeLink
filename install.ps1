@@ -1,11 +1,8 @@
 ﻿# 微令 · WeLink Windows 安装脚本
 #
-# 仓库为私有时，需要以下任一凭据：
-#   - 已登录且有仓库读权限的 GitHub CLI（gh auth login）
-#   - 环境变量 GH_TOKEN / GITHUB_TOKEN（需 Contents 只读权限）
+#   irm https://raw.githubusercontent.com/lichen-zeng/welink/main/install.ps1 | iex
 #
-# 私有仓库：gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/install.ps1 | Out-String | iex
-# 公开仓库：irm https://raw.githubusercontent.com/lichen-zeng/welink/main/install.ps1 | iex
+# 默认安装到 %LOCALAPPDATA%\welink 并加入用户 PATH；自定义目录：$env:WELINK_INSTALL_DIR
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"   # 关闭进度条，Invoke-WebRequest 会快很多
@@ -14,38 +11,19 @@ $Repo       = "lichen-zeng/welink"
 $BinName    = "welink.exe"
 $Asset      = "welink-windows-x86_64.exe"
 $InstallDir = if ($env:WELINK_INSTALL_DIR) { $env:WELINK_INSTALL_DIR } else { "$env:LOCALAPPDATA\welink" }
-$Token      = if ($env:GH_TOKEN) { $env:GH_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { "" }
 $TmpFile    = Join-Path $env:TEMP "welink-download-$PID.exe"
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-Write-Host "正在下载最新正式版（$Asset）..."
-
-$UseGh = $false
-if (-not $Token -and (Get-Command gh -ErrorAction SilentlyContinue)) {
-    gh auth status *> $null
-    if ($LASTEXITCODE -eq 0) { $UseGh = $true }
-}
-
-if ($UseGh) {
-    gh release download --repo $Repo --pattern $Asset --output $TmpFile --clobber
-    if ($LASTEXITCODE -ne 0) { throw "GitHub CLI 下载失败" }
-} else {
-    $Headers = @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "welink-installer" }
-    if ($Token) { $Headers["Authorization"] = "Bearer $Token" }
-    try {
-        $Release = Invoke-RestMethod -Headers $Headers "https://api.github.com/repos/$Repo/releases/latest"
-    } catch {
-        Write-Host ""
-        Write-Host "无法读取 $Repo 的发布信息。仓库为私有时，请先完成以下任一操作后重试："
-        Write-Host "  1) 安装 GitHub CLI（winget install GitHub.cli）并运行 gh auth login"
-        Write-Host '  2) $env:GH_TOKEN = "<有 Contents 只读权限的 token>"'
-        exit 1
-    }
-    $Item = $Release.assets | Where-Object { $_.name -eq $Asset } | Select-Object -First 1
-    if (-not $Item) { throw "最新正式版 $($Release.tag_name) 中没有 $Asset" }
-    $Headers["Accept"] = "application/octet-stream"
-    Invoke-WebRequest -Headers $Headers -Uri $Item.url -OutFile $TmpFile -UseBasicParsing
+$Url = "https://github.com/$Repo/releases/latest/download/$Asset"
+Write-Host "正在下载最新正式版: $Url"
+try {
+    Invoke-WebRequest -Uri $Url -OutFile $TmpFile -UseBasicParsing
+} catch {
+    Write-Host ""
+    Write-Host "下载失败：$($_.Exception.Message)"
+    Write-Host "请检查网络或代理设置，或访问 https://github.com/$Repo/releases 手动下载"
+    exit 1
 }
 
 $Version = & $TmpFile --version
