@@ -1,7 +1,7 @@
 //! Exact queries over authorized message tables. Unlike the fast session/FTS
 //! paths, scan every matching table and paginate only after filtering.
 use super::*;
-use crate::ipc::selection::{decode, Cursor, MessageType, Order, Position, Scan, Scope};
+use crate::ipc::selection::{decode, Cursor, Matching, MessageType, Order, Position, Scan, Scope};
 mod report;
 use anyhow::{bail, ensure};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -18,6 +18,10 @@ fn encode<T: Serialize>(value: &T) -> Result<String> {
 }
 
 pub(super) fn name(input: &str, names: &Names) -> Result<String> {
+    scoped_name(input, names, &[])
+}
+
+pub(super) fn scoped_name(input: &str, names: &Names, kinds: &[String]) -> Result<String> {
     ensure!(!input.trim().is_empty(), "会话名称不得为空");
     if names.map.contains_key(input)
         || input.starts_with("wxid_")
@@ -28,15 +32,15 @@ pub(super) fn name(input: &str, names: &Names) -> Result<String> {
     }
     let s = input.to_lowercase();
     for exact in [true, false] {
-        let mut candidates = names.map.iter().filter(|(_, d)| {
-            if exact {
-                d.to_lowercase() == s
-            } else {
-                d.to_lowercase().contains(&s)
-            }
+        let mut candidates = names.map.iter().filter(|(id, d)| {
+            (kinds.is_empty() || kinds.iter().any(|k| k == chat_type_of(id, names)))
+                && names.matches(id, d, &s, exact)
         });
         if let Some((user, _)) = candidates.next() {
-            ensure!(candidates.next().is_none(), "会话名称不唯一，请提供准确 ID");
+            ensure!(
+                candidates.next().is_none(),
+                "会话名称不唯一，请用 welink contacts -q 查询后提供准确 ID"
+            );
             return Ok(user.clone());
         }
     }
@@ -266,26 +270,68 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
     add("create_time<=?", q.until);
     add(
         "(local_type & 4294967295)=?",
-        q.selection.filters.msg_type.map(MessageType::code),
+        q.selection
+            .filters
+            .msg_type
+            .first()
+            .filter(|_| q.selection.filters.msg_type.len() == 1)
+            .copied()
+            .map(MessageType::code),
     );
     if let Scope::History { position: p, .. } = &q.scope {
         add("sort_seq>?", p.after_sort_seq);
         add("sort_seq<?", p.before_sort_seq);
     }
+    // With no post-SQL filters a bounded history page needs at most K+1
+    // candidates per shard. Count separately to preserve the original total.
+    // Include timestamp ties and let Page::add compare the full cursor key.
+    let bounded = matches!(q.scope, Scope::History { .. })
+        && page.anchor.is_none()
+        && !q.selection.all
+        && q.selection.filters == Default::default();
+    let start = page.available;
+    let mut ordering = String::new();
+    let total = if bounded {
+        let mut count = format!("SELECT count(*) FROM [{}]", t.name);
+        if !args.is_empty() {
+            count.push_str(&format!(" WHERE {}", terms.join(" AND ")));
+        }
+        let n: usize = shard
+            .conn
+            .query_row(&count, rusqlite::params_from_iter(&args), |r| r.get(0))?;
+        let asc = q.order() == Order::Asc;
+        if let Some(c) = &page.cursor {
+            terms.push(if asc {
+                "create_time>=?"
+            } else {
+                "create_time<=?"
+            });
+            args.push(c.0);
+        }
+        let dir = if asc { "ASC" } else { "DESC" };
+        let seq = if t.seq {
+            format!("sort_seq {dir},")
+        } else {
+            String::new()
+        };
+        ordering = format!("ORDER BY create_time {dir},{seq}local_id {dir}");
+        Some(page.total + n)
+    } else {
+        None
+    };
     let sql = format!(
-        "SELECT {},local_type,real_sender_id,message_content,WCDB_CT_message_content FROM [{}] WHERE {}",
+        "SELECT {},local_type,real_sender_id,message_content,WCDB_CT_message_content FROM [{}] WHERE {} {ordering}",
         t.columns(), t.name, terms.join(" AND ")
     );
     let mut stmt = shard.conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
-    let keyword = match &q.scope {
-        Scope::Search { keyword, .. }
-        | Scope::Stats {
-            keyword: Some(keyword),
-            ..
-        } => Some((keyword.as_str(), keyword.to_lowercase())),
-        _ => None,
-    };
+    let words: Vec<_> = q
+        .selection
+        .filters
+        .terms
+        .iter()
+        .map(|w| w.to_lowercase())
+        .collect();
     let group = t.kind == "group";
     let reporting = matches!(q.scope, Scope::Stats { .. });
     let mut hits = 0;
@@ -318,16 +364,36 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
         {
             continue;
         }
-        if let Some(kind) = s.msg_type {
-            if !matches!(kind, MessageType::Base(_))
-                && app_subtype(ty, &raw).and_then(MessageType::app_kind) != Some(kind)
-            {
-                continue;
-            }
+        let base = type_code(ty);
+        if !s.msg_type.is_empty()
+            && !s.msg_type.contains(&MessageType::Base(base as u32))
+            && !(base == 49
+                && app_subtype(ty, &raw)
+                    .and_then(MessageType::app_kind)
+                    .is_some_and(|k| s.msg_type.contains(&k)))
+        {
+            continue;
         }
-        let text = if let Some((kw, low)) = &keyword {
+        let mut sources = Vec::new();
+        let text = if !words.is_empty() {
             let formatted = fmt_content(row.get(0)?, ty, &raw, group);
-            if !matches_search_text(&raw, &formatted, kw, low) {
+            let body = formatted.to_lowercase();
+            let internal = std::cell::LazyCell::new(|| raw.to_lowercase());
+            let mut matches = 0;
+            for word in &words {
+                let source = if body.contains(word) {
+                    "content"
+                } else if internal.contains(word) {
+                    "raw"
+                } else {
+                    continue;
+                };
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+                matches += 1;
+            }
+            if matches == 0 || (s.matching == Some(Matching::All) && matches < words.len()) {
                 continue;
             }
             Some(formatted)
@@ -338,6 +404,10 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
         if reporting || q.count_by_chat {
             if reporting {
                 page.report.record(row.get(1)?, ty, &user)?;
+                if q.with_meta && base == 49 {
+                    page.report
+                        .record_app(app_subtype(ty, &raw).and_then(MessageType::app_kind));
+                }
             }
             hits += 1;
             continue;
@@ -347,16 +417,26 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
         let Key(ts, seq, _, id, _) = key;
         page.add(key, q, || {
             let text = text.unwrap_or_else(|| fmt_content(id, ty, &raw, group));
-            let mut item = json!({"timestamp":ts,"time":fmt_time(ts,"%Y-%m-%d %H:%M"),"local_id":id,
+            let mut item = json!({"timestamp":ts,"time":fmt_time(ts,"%Y-%m-%d %H:%M:%S"),"local_id":id,
                 "sort_seq":seq,"server_id":server,"username":t.user,"chat":names.display(&t.user),
                 "chat_type":t.kind,"is_group":group,"type":fmt_type(ty),"content":text,
                 "sender_username":user,"sender":names.display(&user)});
             attach_type_fields(&mut item, ty, &raw);
+            if !sources.is_empty() {item["matched_in"]=json!(sources);}
+            if s.privacy!=Default::default() {
+                if let Some(obj)=item.as_object_mut(){obj.remove("quote");obj.remove("forward");}
+            }
             if let Some(link) = appmsg_url_for_message(ty, &raw) {
                 item["url"] = json!(link);
             }
             item
         });
+        if bounded && page.available - start > q.offset + q.limit {
+            break;
+        }
+    }
+    if let Some(total) = total {
+        page.total = total;
     }
     if hits > 0 {
         page.total += hits;
@@ -416,7 +496,7 @@ fn execute(
         let id = if known.contains(input) {
             input.clone()
         } else {
-            name(input, names)?
+            scoped_name(input, names, &q.selection.filters.chat_type)?
         };
         if matches!(q.scope, Scope::History { .. }) {
             ensure!(
@@ -476,6 +556,7 @@ fn execute(
             page.hits += 1;
         }
     }
+    meta["partial"] = json!(meta["status"] == "possibly_stale_unknown_shards");
     meta["source"] = json!("message_tables");
     meta["scope"] = json!("all_known_message_shards");
     meta["sessions_scanned"] = json!(seen.len());
@@ -520,8 +601,8 @@ fn execute(
         out["is_group"] = json!(kind == "group");
         out["chat_type"] = json!(kind);
     }
-    if let Scope::Search { keyword, .. } = &q.scope {
-        out["keyword"] = json!(keyword);
+    if matches!(q.scope, Scope::Search { .. }) {
+        out["keywords"] = json!(q.selection.filters.terms);
     }
     if q.count_by_chat {
         out["count"] = json!(page.counts.len());
@@ -599,6 +680,7 @@ pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
         Some(modes),
         Some(paths),
     );
+    let fields = q.selection.fields.clone();
     let shared = names.clone();
     let mut out = tokio::task::spawn_blocking(move || {
         execute(&q, &shared, connections, serde_json::to_value(meta)?)
@@ -620,7 +702,22 @@ pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
     } else if let Some(items) = out.get_mut("results").and_then(Value::as_array_mut) {
         fill_group_senders(db, &names, items).await;
     }
+    project(&mut out, &fields);
     Ok(out)
+}
+
+fn project(out: &mut Value, fields: &[String]) {
+    if !fields.is_empty() {
+        for key in ["messages", "results"] {
+            if let Some(rows) = out.get_mut(key).and_then(Value::as_array_mut) {
+                for row in rows {
+                    if let Some(obj) = row.as_object_mut() {
+                        obj.retain(|k, _| fields.contains(k));
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn fill_group_senders(db: &DbCache, names: &Names, items: &mut [Value]) {
@@ -646,16 +743,38 @@ async fn fill_group_senders(db: &DbCache, names: &Names, items: &mut [Value]) {
     }
 }
 
-// The watch checkpoint stores seconds. Do not cut a JSONL batch halfway
-// through the final second, either at the SQL limit or after merging shards.
+// Unseen chats outside the first batch must remain eligible on the next call.
+pub(super) fn initial_progress(
+    mut previous: HashMap<String, i64>,
+    current: &HashMap<String, i64>,
+    fallback: i64,
+) -> HashMap<String, i64> {
+    for (user, &ts) in current {
+        previous.entry(user.clone()).or_insert(ts.min(fallback));
+    }
+    previous
+}
+
+pub(super) fn pending_sessions(
+    changed: &[(String, i64)],
+    progress: &HashMap<String, i64>,
+) -> usize {
+    changed
+        .iter()
+        .filter(|(user, latest)| progress.get(user).is_none_or(|ts| ts < latest))
+        .count()
+}
+
+// A seconds-only checkpoint is safe for existing rows only if no batch
+// boundary splits a second. Read one additional timestamp to detect backlog.
 type Incoming = (i64, i64, i64, i64, Vec<u8>, i64);
 pub(super) fn incoming_rows(
     conn: &Connection,
     table: &str,
     since: i64,
     limit: usize,
-    stream: bool,
 ) -> Result<Vec<Incoming>> {
+    ensure!(limit > 0, "limit 必须为正");
     ensure!(msg_table_re().is_match(table), "无效消息表名");
     let sql = format!(
         "SELECT local_id, local_type, create_time, real_sender_id,
@@ -667,28 +786,40 @@ pub(super) fn incoming_rows(
     let mut output: Vec<Incoming> = Vec::new();
     while let Some(row) = rows.next()? {
         let ts: i64 = row.get(2)?;
-        if output.len() >= limit && (!stream || output.last().is_none_or(|m| m.2 != ts)) {
-            break;
-        }
         output.push((
             row.get(0)?,
             row.get(1)?,
             ts,
-            row.get(3)?,
+            row.get::<_, Option<i64>>(3)?.unwrap_or_default(),
             get_content_bytes(row, 4),
             row.get(5).unwrap_or_default(),
         ));
+        // Retain one lookahead to distinguish a full batch from a complete one.
+        if output.len() > limit && output[limit - 1].2 != ts {
+            break;
+        }
     }
     Ok(output)
 }
-pub(super) fn truncate_batch(rows: &mut Vec<Value>, limit: usize, stream: bool) {
-    let mut end = limit;
-    if stream && end > 0 && end < rows.len() {
-        while end < rows.len() && rows[end]["timestamp"] == rows[end - 1]["timestamp"] {
-            end += 1;
-        }
+pub(super) fn finish_batch(
+    rows: &mut Vec<Value>,
+    limit: usize,
+    progress: &mut HashMap<String, i64>,
+) -> bool {
+    rows.sort_by_key(|m| m["timestamp"].as_i64().unwrap());
+    let mut end = limit.min(rows.len());
+    while end > 0 && end < rows.len() && rows[end]["timestamp"] == rows[end - 1]["timestamp"] {
+        end += 1;
     }
+    let more = end < rows.len();
     rows.truncate(end);
+    for m in rows {
+        progress.insert(
+            m["username"].as_str().unwrap().to_owned(),
+            m["timestamp"].as_i64().unwrap(),
+        );
+    }
+    more
 }
 
 #[cfg(test)]

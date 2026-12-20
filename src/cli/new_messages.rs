@@ -1,42 +1,52 @@
 use super::output::{emit_warnings, print_response, OutputOpts};
 use super::transport;
 use crate::ipc::Request;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::HashMap;
+use std::path::Path;
 
-fn state_file() -> std::path::PathBuf {
-    // 与 daemon / watch 保持一致：走 config::cli_dir()（SUDO_USER 感知）
-    crate::config::cli_dir().join("last_check.json")
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Checkpoint {
+    pub sessions: HashMap<String, i64>,
 }
 
-/// 加载上次的 per-session 时间戳快照
-/// 格式：{ "sessions": { "username": timestamp, ... } }
-/// 旧格式（只有 timestamp 字段）直接丢弃，重新全量获取
-fn load_state() -> Option<HashMap<String, i64>> {
-    let data = std::fs::read_to_string(state_file()).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&data).ok()?;
-    // 旧格式（只有 timestamp 字段）没有 sessions key → 返回 None 触发首次运行逻辑
-    let map: HashMap<String, i64> = v
-        .get("sessions")?
-        .as_object()?
-        .iter()
-        .filter_map(|(k, v)| v.as_i64().map(|ts| (k.clone(), ts)))
-        .collect();
-    // 空 map 也是合法状态（账号无任何会话），返回 Some(empty) 而非 None
-    // 这样不会误触发全量历史拉取
-    Some(map)
-}
-
-fn save_state(new_state: &HashMap<String, i64>) -> Result<()> {
-    let path = state_file();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+impl Checkpoint {
+    pub fn load(path: &Path) -> Result<Option<Self>> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let checkpoint: Self = serde_json::from_slice(&bytes)
+            .with_context(|| format!("进度文件损坏，未重置：{}", path.display()))?;
+        anyhow::ensure!(
+            checkpoint
+                .sessions
+                .iter()
+                .all(|(u, t)| !u.trim().is_empty() && *t >= 0),
+            "进度文件有无效会话或时间"
+        );
+        Ok(Some(checkpoint))
     }
-    std::fs::write(
-        &path,
-        serde_json::to_string(&serde_json::json!({ "sessions": new_state }))?,
-    )?;
-    Ok(())
+
+    pub fn take(data: &mut serde_json::Value) -> Result<Self> {
+        let state = data
+            .as_object_mut()
+            .and_then(|v| v.remove("new_state"))
+            .context("响应缺少进度")?;
+        Ok(Self {
+            sessions: serde_json::from_value(state)?,
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        std::fs::create_dir_all(path.parent().context("无效进度路径")?)?;
+        super::export::save_output(path, |sink| {
+            serde_json::to_writer(sink, self)?;
+            Ok(self.sessions.len())
+        })?;
+        Ok(())
+    }
 }
 
 pub fn cmd_new_messages(
@@ -46,41 +56,24 @@ pub fn cmd_new_messages(
 ) -> Result<()> {
     super::selection::load_privacy(&mut privacy)?;
     anyhow::ensure!(limit > 0, "limit 必须为正");
-    let state = load_state();
+    let path = crate::config::cli_dir().join("last_check.json");
+    let state = Checkpoint::load(&path)?.map(|c| c.sessions);
     let (with_meta, debug_source) = opts.request_flags();
     let mut resp = transport::send(Request::NewMessages {
-        stream: false,
+        baseline: false,
         state,
         limit,
         with_meta,
         debug_source,
     })?;
-
-    let snapshot = resp.data["new_state"].take();
-    if privacy != Default::default() {
-        let rows = resp.data["messages"]
-            .as_array_mut()
-            .ok_or_else(|| anyhow::anyhow!("响应缺少 messages 数组"))?;
-        super::selection::visible_rows(rows, &privacy);
-        resp.data["count"] = serde_json::json!(rows.len());
-        // The internal checkpoint contains every chat ID, including excluded ones.
-        resp.data.as_object_mut().unwrap().remove("new_state");
-    } else {
-        resp.data["new_state"] = snapshot.clone();
-    }
+    let checkpoint = Checkpoint::take(&mut resp.data)?;
+    let rows = resp.data["messages"]
+        .as_array_mut()
+        .context("响应缺少 messages 数组")?;
+    super::selection::visible_rows(rows, &privacy);
+    resp.data["count"] = serde_json::json!(rows.len());
     emit_warnings(&resp.data);
     print_response(&resp.data, &opts)?;
-
-    // 保存 daemon 返回的 new_state
-    if let Some(obj) = snapshot.as_object() {
-        let map: HashMap<String, i64> = obj
-            .iter()
-            .filter_map(|(k, v)| v.as_i64().map(|ts| (k.clone(), ts)))
-            .collect();
-        if !map.is_empty() {
-            save_state(&map)?;
-        }
-    }
-
-    Ok(())
+    std::io::Write::flush(&mut std::io::stdout())?;
+    checkpoint.save(&path)
 }

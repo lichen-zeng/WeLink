@@ -102,6 +102,7 @@ async fn async_run() -> Result<()> {
         eprintln!("[daemon] 加载联系人失败: {}", e);
         query::Names {
             map: HashMap::new(),
+            profiles: Default::default(),
             md5_to_uname: HashMap::new(),
             msg_db_keys: Vec::new(),
             biz_msg_db_keys: Vec::new(),

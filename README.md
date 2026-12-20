@@ -38,7 +38,7 @@ npx skills add lichen-zeng/welink -g
 
 - **零依赖安装** — 单一 Rust 二进制，一行命令装完
 - **毫秒级响应** — 后台 daemon 持久缓存解密数据库，mtime 不变则复用
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` / `stats` / `attachments` 默认返回 `{..., meta}` wrapper，agent 能直接消费 freshness / source 信息
+- **AI 友好** — `history` / `search` / `sessions` / `new-messages` / `stats` / `media list` 默认返回 `{..., meta}` wrapper，agent 能直接消费 freshness / source 信息
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
 ---
@@ -203,26 +203,36 @@ welink key set message/message_1.db <64hex>   # 手动写入并校验
 
 ### 消息
 
+以下示例适用于 `v0.2.1-dev.3`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
+
 ```bash
 welink sessions                                      # 最近 20 个会话
 welink unread                                        # 有未读消息的会话
-welink unread --filter private,group                 # 只看真人未读（过滤公众号/折叠入口）
+welink unread --chat-type private,group                 # 只看真人未读（过滤公众号/折叠入口）
 welink new-messages                                  # 上次检查后的新消息（增量）
 welink history "张三"                                # 最近 50 条记录
 welink history "张三" -n 2000                        # 拉更多历史消息
 welink history "AI群" --since 2026-04-01 --until 2026-04-15
-welink search "关键词"                               # 全库搜索
+welink search "关键词"                               # 搜索普通消息
 welink search "关键词" -n 500                        # 放宽搜索结果条数
 welink search "会议" --in "工作群" --since 2026-01-01
+welink search "预算" "审批" --match all --type file,quote --json
+welink history "工作群" --since 7d --fields time,sender,content,message_id --json
+welink timeline --in "工作群" --in "项目组" --since today --json
+welink watch --jsonl --interval-ms 1500
 ```
+
+多关键词默认匹配任意一个，用 `--match all` 要求同一条消息包含全部关键词。要核对索引以外的记录，请加 `--full`。检查 `meta.partial` 和警告，结果不完整时不要将空结果解释成没有记录。
+
+`new-messages` 首次读取最近 24 小时，后续按进度读取。`has_more` 为真时继续运行。`watch` 首次只建立快照。两者分别记录进度，遇到同秒消息时一批可能超过指定条数。需要核对迟到的记录时，用 `history` 按时间复查。
 
 `history` / `search` / `export` 都支持 `-n` / `--limit` 指定条数。默认值只是为了避免一次性输出过多消息，不是硬上限。
 
-会话/消息输出里都带 `chat_type` 字段，取值为 `private` / `group` / `official_account` / `folded`。`official_account` 涵盖公众号、订阅号、服务号及 `mphelper` / `qqsafe` 等系统通知；`folded` 对应微信里的"订阅号折叠"和"折叠群聊"两个聚合入口。
+会话/消息输出里都带 `chat_type` 字段，取值为 `private` / `group` / `official` / `folded`。`official` 涵盖公众号、订阅号、服务号及 `mphelper` / `qqsafe` 等系统通知；`folded` 对应微信里的"订阅号折叠"和"折叠群聊"两个聚合入口。
 
 群聊里的 `last_sender`、`sender` 和 `stats` 的 `top_senders` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages` / `attachments` 以及 `stats.top_senders`，在群聊上下文里还会附带稳定身份三件套：
+`history` / `search` / `new-messages` / `media list` 以及 `stats.top_senders`，在群聊上下文里还会附带稳定身份三件套：
 
 - `sender_username`：稳定 wxid，用来区分两个昵称同名的成员
 - `sender_contact_display`：通讯录里的显示名（备注 > 昵称 > wxid 兜底）
@@ -230,7 +240,7 @@ welink search "会议" --in "工作群" --since 2026-01-01
 
 解析不到 wxid 时（id2u 没命中且老格式 `wxid_xxx:\n...` 前缀也不存在）这三字段不会输出，避免伪造空字段污染下游过滤。
 
-`history` / `search` / `sessions` / `unread` / `new-messages` / `stats` / `attachments` 现在都会附带 `meta`：
+`history` / `search` / `sessions` / `unread` / `new-messages` / `stats` / `media list` 现在都会附带 `meta`：
 
 - `status`: `ok` / `possibly_stale` / `possibly_stale_unknown_shards` / `windowed`
 - `unknown_shards`: 磁盘上存在、但 daemon 当前没有 key 的 `message_N.db` 分片；非空时应先跑 `sudo welink key extract --hook-seconds 90`
@@ -246,40 +256,42 @@ welink search "会议" --in "工作群" --since 2026-01-01
   ↳ 发送者: 被引用内容
 ```
 
-`--type link` / `--type file` 会包含微信 appmsg 里的链接、文件、合并聊天记录和引用消息等变体；搜索时也会匹配解压后可见的引用原文。
+用 `--type link,file,quote,forward` 选择链接、文件、引用和合并转发，单独的 `--type file` 只匹配文件。完整查询可在消息中返回 `file`、`quote` 和 `forward`。转发摘要最多展示第一层的 10 条，查看 `forward.truncated` 判断是否省略。
 
-### 朋友圈（SNS）
+### 朋友圈（Moments）
+
+`feed` 和 `search` 返回 `posts`，`notifications` 返回 `notifications`。若 `meta.scan_limit_reached` 为真，当前结果只覆盖部分缓存，不能推断总数。
 
 三个独立命令，区分"通知"和"帖子"：
 
 ```bash
-welink sns-notifications                             # 点赞/评论通知（默认仅未读）
-welink sns-notifications --include-read -n 100       # 含已读
+welink moments notifications                             # 点赞/评论通知（默认仅未读）
+welink moments notifications --include-read -n 100       # 含已读
 
-welink sns-feed                                      # 近 20 条朋友圈（时间线）
-welink sns-feed --user "张三"                        # 限定作者
-welink sns-feed --since 2026-04-01 -n 100            # 按时间
+welink moments feed                                      # 近 20 条朋友圈（时间线）
+welink moments feed --author "张三"                        # 限定作者
+welink moments feed --since 2026-04-01 -n 100            # 按时间
 
-welink sns-search "关键词"                           # 全文搜索朋友圈正文
-welink sns-search "婚礼" --user "李四" --since 2023-01-01
+welink moments search "关键词"                           # 全文搜索朋友圈正文
+welink moments search "婚礼" --author "李四" --since 2023-01-01
 ```
 
-- **sns-notifications** 返回互动通知：`type`（`like`/`comment`）、`from_nickname`、`content`（评论正文）、`feed_preview` + `feed_author`（对应原帖）
-- **sns-feed** / **sns-search** 返回朋友圈帖子：`author`、`content`（正文）、`media`、`media_count`、`location`、`timestamp`；`media` 字段含每张图的 url/thumb/key/token/md5/enc_idx/size，供下游做图片代理或离线渲染。`media_count = media.len()`，按 DOM 解析的合法 `<media>` 子节点计数（malformed XML 返回 0）
+- **moments notifications** 返回互动通知：`type`（`like`/`comment`）、`from_nickname`、`content`（评论正文）、`feed_preview` + `feed_author`（对应原帖）
+- **moments feed** / **moments search** 返回朋友圈帖子：`author`、`content`（正文）、`media`、`media_count`、`location`、`timestamp`；`media` 字段含每张图的 url/thumb/key/token/md5/enc_idx/size，供下游做图片代理或离线渲染。`media_count = media.len()`，按 DOM 解析的合法 `<media>` 子节点计数（malformed XML 返回 0）
 
 朋友圈数据只覆盖你本地刷到过的帖子（微信 app 按需下载）。
 
 ### 公众号文章
 
-公众号文章推送存在独立的 `biz_message_*.db` 分片，用 `biz-articles` 单独查：
+公众号文章推送存在独立的 `biz_message_*.db` 分片，用 `articles` 单独查：
 
 ```bash
-welink biz-articles                                   # 最近 50 篇
-welink biz-articles -n 200                            # 更多
-welink biz-articles --account "返朴"                  # 限定公众号（名称模糊匹配）
-welink biz-articles --since 2026-05-01 --until 2026-05-10
-welink biz-articles --unread                          # 仅有未读的公众号，每号取最新 1 篇
-welink biz-articles --json | jq '.[].url'             # 下游消费 URL
+welink articles                                   # 最近 50 篇
+welink articles -n 200                            # 更多
+welink articles --account "返朴"                  # 限定公众号（名称模糊匹配）
+welink articles --since 2026-05-01 --until 2026-05-10
+welink articles --unread                          # 仅有未读的公众号，每号取最新 1 篇
+welink articles --json | jq '.articles[].url'             # 下游消费 URL
 ```
 
 每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time_str`。多图文推送会展开成多行。
@@ -290,18 +302,18 @@ welink biz-articles --json | jq '.[].url'             # 下游消费 URL
 
 ```bash
 # 1) 列出会话里的图片附件，先拿到不透明的 attachment_id
-welink attachments "张三"
-welink attachments "AI群" --kind image -n 100
-welink attachments "AI群" --since 2026-04-01 --until 2026-04-15
+welink media list "张三"
+welink media list "AI群" --type image -n 100
+welink media list "AI群" --since 2026-04-01 --until 2026-04-15
 
 # 2) 把单个 attachment_id 解密写出去（扩展名建议保留 .jpg / .mp4 等）
-welink extract <attachment_id> -o ~/Desktop/photo.jpg
-welink extract <attachment_id> -o /tmp/x.jpg --overwrite
+welink media export "$ATTACHMENT_ID" -o ~/Desktop/photo.jpg
+welink media export "$ATTACHMENT_ID" -o /tmp/x.jpg --overwrite
 ```
 
-`attachments` 输出每条带：`attachment_id` / `kind` / `type` / `local_id` / `timestamp` / `time`，群聊里还有 `sender` 以及稳定身份三件套 `sender_username` / `sender_contact_display` / `sender_group_nickname`（语义同 `history` / `search` / `new-messages`：`sender_username` 是 wxid，用于两个同名成员之间的稳定区分；解析不到 wxid 时这三字段不输出）。当前 `kind` 固定为 `image`；命令名保留成 `attachments` 是为了后续扩到其他附件类型时不 break CLI。
+`media list` 输出每条带：`attachment_id` / `kind` / `type` / `local_id` / `timestamp` / `time`，群聊里还有 `sender` 以及稳定身份三件套 `sender_username` / `sender_contact_display` / `sender_group_nickname`（语义同 `history` / `search` / `new-messages`：`sender_username` 是 wxid，用于两个同名成员之间的稳定区分；解析不到 wxid 时这三字段不输出）。当前 `kind` 固定为 `image`。
 
-`extract` 输出报告里带：`md5` / `dat_path` / `dat_size` / `output` / `output_size` / `format`（实际识别出的图片格式：jpg / png / gif / webp / hevc 等）/ `decoder`（实际选用的解码器：`legacy_xor` / `v1_aes` / `v2`）。
+`media export` 输出报告里带：`md5` / `dat_path` / `dat_size` / `output` / `output_size` / `format`（实际识别出的图片格式：jpg / png / gif / webp / hevc 等）/ `decoder`（实际选用的解码器：`legacy_xor` / `v1_aes` / `v2`）。
 
 支持的解码档位：
 - **legacy XOR**：早期单字节 XOR，无 magic（按文件首字节探测格式自动反推）
@@ -317,11 +329,14 @@ V2 image key 提取：
 
 ```bash
 welink contacts                  # 联系人列表
+welink contacts -q "项目" --chat-type group --json
 welink contacts --query "李"     # 按名字搜索
 welink members "AI交流群"        # 群成员列表
 ```
 
-`welink members --json` 返回的成员字段包括：
+`contacts` 默认包含全部会话类型。昵称、备注或显示名重名时，从 `contacts` 结果中选取准确的 `username` 再查询。只查个人联系人用 `--chat-type private`。
+
+`welink members "AI交流群" --json` 返回的成员字段包括：
 
 - `username`：微信内部 username
 - `display`：用于展示的名称，优先使用群昵称
@@ -336,6 +351,7 @@ welink favorites                          # 全部收藏
 welink favorites --type image             # 按类型筛选（text/image/article/card/video）
 welink favorites --query "关键词"         # 搜索收藏内容
 welink stats "AI群"                       # 聊天统计
+welink stats --since 30d --bucket week --with-meta --json
 welink stats "AI群" --since 2026-01-01   # 指定时间范围
 ```
 
@@ -344,20 +360,28 @@ welink stats "AI群" --since 2026-01-01   # 指定时间范围
 ```bash
 welink export "张三" --format markdown -o chat.md
 welink export "张三" -n 2000 --format markdown -o chat.md
+welink export "工作群" --since 30d --all -f csv -o chat.csv
+welink export "工作群" --all -f jsonl --fields time,sender,content -o chat.jsonl
 welink export "AI群" --since 2026-01-01 --format json
 ```
 
+更多示例、分页规则和覆盖范围见[查询、统计与导出](docs/queries-v0.2.1.md)。
+
 ### 输出格式
 
-默认输出 YAML；`--json` 可切换为 JSON。对 agent 而言，`history` / `search` / `sessions` / `new-messages` / `stats` / `attachments` 的 stdout 现在是 wrapper，而不是裸数组：
+默认输出 YAML；`--json` 可切换为 JSON。对 agent 而言，`history` / `search` / `sessions` / `new-messages` / `stats` / `media list` 的 stdout 现在是 wrapper，而不是裸数组：
 
 ```bash
-welink sessions --json
+welink sessions --json | jq '.sessions[].username'
+welink contacts -q "项目" --json | jq '.contacts[].username'
+welink moments feed --json | jq '.posts[].content'
 welink search "关键词" --json | jq '.results[0].content'
 welink new-messages --json
 welink history "张三" --json | jq '.meta'
 welink history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
 ```
+
+列表结果包含 `count` 和对应的数组。`sessions` 和 `unread` 用 `sessions`，`contacts` 用 `contacts`，`members` 用 `members`，`favorites` 用 `items`，`articles` 用 `articles`，`media list` 用 `attachments`。
 
 ### Daemon 管理
 
@@ -421,7 +445,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 ## 从 v0.1.x 升级与发行说明
 
-- **版本规划**：`v0.1.0` / `v0.1.1` 为旧架构正式版本（已归档至 `legacy/v0.1` 分支）；`v0.2.0-dev.1` 为新架构品牌迁移开发版本；计划中的 `v0.2.0` 为新架构初始基线，后续功能增强自 `v0.2.1` 开始。
+- **版本规划**：`v0.1.0` / `v0.1.1` 为旧架构正式版本（已归档至 `legacy/v0.1` 分支）；`v0.2.0-dev.1` 为新架构品牌迁移开发版本；`v0.2.0` 为新架构初始基线，后续功能增强自 `v0.2.1` 开始。
 - **自动更新兼容性**：旧版 `v0.1.1` 的 `welink update` 仅识别带版本号的压缩包 `welink-v0.2.0-macos-arm64.tar.gz`（含 `SKILL.md` 及摘要校验）；新架构发行构建产出裸二进制 `welink-macos-arm64`、`welink-windows-x86_64.exe` 等，且本阶段暂不提供 `update` 子命令，因此 **v0.1.1 无法通过自动更新原地升级到 v0.2.0**。
 - **配置文件优先级**。WeLink 依次查找当前工作目录、可执行文件所在目录和 `~/.welink/` 中的 `config.json`，使用第一份存在的文件。虽然用户目录和后台服务名称与 `wx-cli-again` 分开，前两个目录中的同名配置仍可能被两者共用。请勿在不可信的项目目录中运行查询。
 - **私有仓库与 npm**：当前仓库为私有仓库，无公开发布至 npm registry 的计划；CI 中的 npm 发布任务已停用，所有 `npm/` 包元数据均已标记 `"private": true`。

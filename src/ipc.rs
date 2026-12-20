@@ -61,6 +61,7 @@ pub enum Request {
         debug_source: bool,
     },
     Contacts {
+        chat_type: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         query: Option<String>,
         #[serde(default = "default_limit_50")]
@@ -80,10 +81,11 @@ pub enum Request {
     Members {
         chat: String,
     },
+    #[serde(rename = "incremental")]
     NewMessages {
-        /// Streaming mode uses a snapshot-only baseline and keeps timestamp ties together.
+        /// Only watch establishes a snapshot without reading historical rows.
         #[serde(default, skip_serializing_if = "is_false")]
-        stream: bool,
+        baseline: bool,
         /// 上次检查时各会话的 last_timestamp 快照（username -> ts）
         /// None 表示首次运行，会返回 new_state 供下次使用
         #[serde(skip_serializing_if = "Option::is_none")]

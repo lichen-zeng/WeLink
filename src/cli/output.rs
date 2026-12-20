@@ -53,6 +53,17 @@ pub fn warning_lines(data: &serde_json::Value) -> Vec<String> {
         _ => return lines,
     };
 
+    if meta["scan_limit_reached"] == true {
+        lines.push("达到本地扫描上限，结果可能不完整。".into());
+    }
+    if meta["sessions_failed"].as_u64().unwrap_or(0) > 0
+        || meta["sessions_requested"].as_u64() > meta["sessions_covered"].as_u64()
+    {
+        lines.push("部分会话未覆盖，建议用 --full 核对。".into());
+    }
+    if meta["pending_sessions"].as_u64().unwrap_or(0) > 0 {
+        lines.push("部分会话的最新消息尚不可用，下次从已读到的位置继续检查。".into());
+    }
     let unknown_shards: Vec<String> = meta
         .get("unknown_shards")
         .and_then(|v| v.as_array())

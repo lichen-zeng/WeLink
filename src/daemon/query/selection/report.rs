@@ -10,6 +10,7 @@ pub(super) struct Report {
     days: BTreeMap<NaiveDate, usize>,
     senders: HashMap<String, i64>,
     types: BTreeMap<i64, usize>,
+    apps: BTreeMap<String, usize>,
     hours: [usize; 24],
     weekdays: [usize; 7],
     unknown_sender: usize,
@@ -36,7 +37,21 @@ impl Report {
         Ok(())
     }
 
+    pub(super) fn record_app(&mut self, kind: Option<MessageType>) {
+        let id = match kind {
+            Some(MessageType::File) => "file",
+            Some(MessageType::Quote) => "quote",
+            Some(MessageType::Link) => "link",
+            Some(MessageType::Forward) => "forward",
+            Some(MessageType::Miniprogram) => "miniprogram",
+            _ => "unknown",
+        };
+        *self.apps.entry(id.into()).or_default() += 1;
+    }
     pub(super) fn finish(self, out: &mut Value, bucket: Bucket, top: usize, names: &Names) {
+        if !self.apps.is_empty() {
+            out["by_appmsg_type"] = json!(self.apps);
+        }
         let mut periods = BTreeMap::<String, usize>::new();
         let mut prev: Option<NaiveDate> = None;
         let (mut streak, mut longest) = (0usize, 0usize);

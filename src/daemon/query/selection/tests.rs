@@ -18,6 +18,7 @@ fn names() -> Names {
     ]);
     Names {
         map,
+        profiles: Default::default(),
         md5_to_uname: HashMap::new(),
         msg_db_keys: vec![],
         biz_msg_db_keys: vec![],
@@ -148,10 +149,10 @@ fn server_anchor_crosses_shards_and_preserves_64_bit_ids() {
 
 #[test]
 fn search_to_unambiguous_context_and_reject_filtered_anchor() {
-    let search = query(Scope::Search {
-        keyword: "Alpha B".into(),
+    let mut search = query(Scope::Search {
         chats: vec!["项目".into(), G.into()],
     });
+    search.selection.filters.terms = vec!["Alpha B".into()];
     let hit = run_fixture(&search).unwrap();
     assert_eq!(hit["count"], 1);
     let mut q = history(Position {
@@ -200,14 +201,12 @@ fn strict_sequence_bounds_and_order_apply_before_slicing() {
 
 #[test]
 fn search_counts_after_filtering_before_pagination() {
-    let mut q = query(Scope::Search {
-        keyword: "ALPHA".into(),
-        chats: vec![],
-    });
+    let mut q = query(Scope::Search { chats: vec![] });
+    q.selection.filters.terms = vec!["ALPHA".into()];
     q.limit = 1;
     q.since = Some(101);
     q.until = Some(101);
-    q.selection.filters.msg_type = Some(MessageType::Base(1));
+    q.selection.filters.msg_type = vec![MessageType::Base(1)];
     q.selection.filters.sender = vec![A.into()];
     q.count_by_chat = true;
     let counts = run_fixture(&q).unwrap();
@@ -341,39 +340,43 @@ fn cursor_detects_filter_changes_but_accepts_new_page_size() {
 }
 
 #[test]
-fn watch_keeps_the_final_second_intact_at_both_limits() {
+fn incrementals_preserve_every_second_across_batches() {
     let c = db();
-    for id in 1..=5 {
-        add(&c, G, id, if id < 4 { 100 } else { 101 }, id, 1, 1, "事件");
+    for id in 1..=105 {
+        add(
+            &c,
+            G,
+            id,
+            if id <= 100 { 100 } else { id + 1 },
+            id,
+            1,
+            1,
+            "事件",
+        );
+    }
+    let mut state = HashMap::from([(G.to_string(), 99), (A.to_string(), 99)]);
+    let mut seen = vec![];
+    for round in 0..4 {
+        let mut rows: Vec<_> = incoming_rows(&c, &table_name(G), state[G], 2)
+            .unwrap()
+            .into_iter()
+            .map(|r| json!({"username":G,"id":r.0,"timestamp":r.2}))
+            .collect();
+        if state[A] < 101 {
+            rows.push(json!({"username":A,"id":0,"timestamp":101}));
+        }
+        let more = finish_batch(&mut rows, 2, &mut state);
+        assert_eq!(more, round < 3);
+        if round == 0 {
+            assert_eq!(state[A], 99);
+            assert_eq!(rows.len(), 100);
+        }
+        seen.extend(rows.iter().map(|m| m["id"].as_i64().unwrap()));
     }
     assert_eq!(
-        incoming_rows(&c, &table_name(G), 99, 2, false)
-            .unwrap()
-            .len(),
-        2
+        seen,
+        (1..=100).chain(0..=0).chain(101..=105).collect::<Vec<_>>()
     );
-    assert_eq!(
-        incoming_rows(&c, &table_name(G), 99, 2, true)
-            .unwrap()
-            .len(),
-        3
-    );
-    assert_eq!(
-        incoming_rows(&c, &table_name(G), 100, 2, true)
-            .unwrap()
-            .len(),
-        2
-    );
-    let mut merged = vec![
-        json!({"timestamp":99}),
-        json!({"timestamp":100}),
-        json!({"timestamp":100}),
-        json!({"timestamp":101}),
-    ];
-    truncate_batch(&mut merged, 2, true);
-    assert_eq!(merged.len(), 3);
-    truncate_batch(&mut merged, 2, false);
-    assert_eq!(merged.len(), 2);
 }
 
 #[test]
@@ -412,9 +415,9 @@ fn fast_fts_filters_before_limit_and_returns_context_fields() {
         ('x%_y',10,90,1,3,1,170), ('xxxxxy',11,80,1,3,1,130);
         CREATE TABLE message_fts_v4_1_content AS SELECT 'x%_y' c0, 2 c1, 31 c2, 1 c3, 3 c4, 2 c5, 101 c6;
     ").unwrap();
-    let rows = query_fts_conn(
+    let (rows, covered) = query_fts_conn(
         c,
-        Some(vec![G.into()]),
+        Some(vec![G.into(), "unknown".into()]),
         names().map,
         "%_".into(),
         1,
@@ -422,6 +425,7 @@ fn fast_fts_filters_before_limit_and_returns_context_fields() {
         Some(160),
     )
     .unwrap();
+    assert_eq!(covered, 1);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["username"], G);
     assert_eq!(rows[0]["local_id"], 2);
@@ -443,10 +447,10 @@ fn full_search_matches_compressed_bodies_and_masks_subtypes() {
     )
     .unwrap();
     let mut q = query(Scope::Search {
-        keyword: "demo".into(),
         chats: vec![G.into()],
     });
-    q.selection.filters.msg_type = Some(MessageType::Base(1));
+    q.selection.filters.terms = vec!["demo".into()];
+    q.selection.filters.msg_type = vec![MessageType::Base(1)];
     let data = execute(&q, &names(), vec![("a".into(), c)], json!({})).unwrap();
     assert_eq!(data["count"], 1);
     assert_eq!(data["results"][0]["type_code"], 1);
@@ -493,11 +497,12 @@ fn automatic_export_pages_through_real_scan_contract() {
 }
 
 fn stats(chats: &[&str], keyword: Option<&str>, bucket: Bucket) -> Scan {
-    query(Scope::Stats {
+    let mut q = query(Scope::Stats {
         chats: chats.iter().map(|v| v.to_string()).collect(),
-        keyword: keyword.map(str::to_string),
         bucket,
-    })
+    });
+    q.selection.filters.terms = keyword.into_iter().map(str::to_owned).collect();
+    q
 }
 
 #[test]
@@ -506,7 +511,7 @@ fn stats_and_search_share_filters_and_never_return_bodies() {
     q.limit = 1;
     q.since = Some(100);
     q.until = Some(101);
-    q.selection.filters.msg_type = Some(MessageType::Base(1));
+    q.selection.filters.msg_type = vec![MessageType::Base(1)];
     q.selection.filters.privacy.exclude_chat.push(B.into());
     q.selection
         .filters
@@ -514,10 +519,7 @@ fn stats_and_search_share_filters_and_never_return_bodies() {
         .exclude_members
         .insert(G.into(), vec![B.into()]);
     let result = run_fixture(&q).unwrap();
-    q.scope = Scope::Search {
-        keyword: "aLPha".into(),
-        chats: vec![],
-    };
+    q.scope = Scope::Search { chats: vec![] };
     q.count_by_chat = true;
     let search = run_fixture(&q).unwrap();
     assert_eq!(result["total"], 4);
@@ -671,7 +673,7 @@ fn subtypes_are_exact_before_counting_and_paging() {
         ("49", 10),
     ] {
         let mut q = history(Position::default());
-        q.selection.filters.msg_type = Some(slug.parse().unwrap());
+        q.selection.filters.msg_type = vec![slug.parse().unwrap()];
         q.selection.all = true;
         let data = apps(&q);
         assert_eq!(data["total"], count, "{slug}");
@@ -687,10 +689,10 @@ fn subtypes_are_exact_before_counting_and_paging() {
         assert_eq!(apps(&aggregate)["total"], count);
     }
     let mut q = query(Scope::Search {
-        keyword: "测试".into(),
         chats: vec![G.into()],
     });
-    q.selection.filters.msg_type = Some(MessageType::File);
+    q.selection.filters.terms = vec!["测试".into()];
+    q.selection.filters.msg_type = vec![MessageType::File];
     q.limit = 1;
     let first = apps(&q);
     assert_eq!(first["results"][0]["local_id"], 9);
@@ -718,6 +720,304 @@ fn relative_query_and_cursor_roundtrip_across_ipc() {
         first["messages"][1]["message_id"],
         second["messages"][0]["message_id"]
     );
-    q.selection.filters.msg_type = Some(MessageType::File);
+    q.selection.filters.msg_type = vec![MessageType::File];
     assert!(run_fixture(&q).is_err());
+}
+
+/// Explicit benchmark, excluded from normal CI. Exercise the actual CSV writer,
+/// cursor loop and SQLite scans with an immutable, indexed synthetic history.
+#[test]
+#[ignore = "large synthetic export benchmark"]
+fn benchmark_history_export() {
+    let size: usize = std::env::var("WELINK_BENCH_ROWS")
+        .ok()
+        .map(|v| v.parse().unwrap())
+        .unwrap_or(10000);
+    let path =
+        std::env::temp_dir().join(format!("welink-history-{}-{}.db", std::process::id(), size));
+    assert!(!path.exists());
+    let c = Connection::open(&path).unwrap();
+    let table = table_name(G);
+    c.execute_batch(&format!("CREATE TABLE {table} AS WITH RECURSIVE x(i) AS (
+        SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i<{size}
+        ) SELECT i local_id,i server_id,i sort_seq,100+i/5 create_time,1 local_type,1 real_sender_id,
+        '合成消息' message_content,0 WCDB_CT_message_content FROM x;
+        CREATE INDEX time_idx ON {table}(create_time,sort_seq,local_id)")).unwrap();
+    drop(c);
+    let mut q = history(Position::default());
+    q.selection.order = Some(Order::Asc);
+    q.selection.all = true;
+    let start = std::time::Instant::now();
+    let mut pages = 0;
+    let n = crate::cli::export::stream_rows(q, std::io::sink(), "csv", |page| {
+        pages += 1;
+        execute(
+            page,
+            &names(),
+            vec![("fixture".into(), Connection::open(&path)?)],
+            json!({}),
+        )
+    })
+    .unwrap();
+    eprintln!("{n} messages, {pages} pages in {:?}", start.elapsed());
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(size, n);
+    assert_eq!(pages, size.div_ceil(1000));
+}
+
+#[test]
+fn new_chats_resume_even_when_a_whole_chat_was_cut_off() {
+    let current = HashMap::from([(A.into(), 104), (B.into(), 105), (G.into(), 40)]);
+    let mut state = initial_progress(HashMap::new(), &current, 99);
+    let mut rows = vec![
+        json!({"username":A,"timestamp":104}),
+        json!({"username":B,"timestamp":105}),
+    ];
+    assert!(finish_batch(&mut rows, 1, &mut state));
+    assert_eq!(state[A], 104);
+    assert_eq!(state[B], 99);
+    assert_eq!(initial_progress(state, &current, 110)[B], 99);
+}
+
+#[test]
+fn preserve_ordinary_headings_and_ignore_fake_senders() {
+    for text in [
+        "会议纪要:\n明天交稿",
+        "Subject:\nsecond line",
+        "wxid_:\nbody",
+    ] {
+        assert_eq!(fmt_content(1, 1, text, true), text);
+        assert_eq!(sender_username(0, text, true, G, &HashMap::new()), "");
+        assert_eq!(
+            sender_label(
+                0,
+                text,
+                true,
+                G,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new()
+            ),
+            ""
+        );
+    }
+    assert_eq!(
+        fmt_content(1, 1, "wxid_a:\n会议纪要:\n明天交稿", true),
+        "会议纪要:\n明天交稿"
+    );
+    assert_eq!(
+        sender_username(0, "wxid_a:\nhello", true, G, &HashMap::new()),
+        A
+    );
+}
+
+#[test]
+fn names_are_unique_and_contacts_keep_both_names() {
+    let mut n = names();
+    n.profiles.insert(A.into(), ("昵称".into(), "同名".into()));
+    n.map.insert("b@chatroom".into(), "项目小组".into());
+    n.map.insert("gh_synthetic".into(), "校刊".into());
+    assert!(name("项目小组", &n).is_err());
+    assert!(name("项目", &n).is_err());
+    assert_eq!(name("昵称", &n).unwrap(), A);
+    let data = q_contacts(&n, Some("昵称"), &["private".into()], 5).unwrap();
+    assert_eq!(data["contacts"][0]["remark"], "同名");
+    let groups = q_contacts(&n, None, &["group".into()], 1).unwrap();
+    assert_eq!(groups["total"], 2);
+    assert_eq!(groups["has_more"], true);
+    assert_eq!(
+        q_contacts(&n, None, &["official".into()], 2).unwrap()["count"],
+        1
+    );
+}
+
+#[test]
+fn multi_term_and_type_filters_share_totals_across_scopes() {
+    let mut q = query(Scope::Search { chats: vec![] });
+    q.selection.filters.terms = vec!["alpha".into(), "开始".into(), "alpha".into()];
+    q.selection.filters.msg_type = vec![MessageType::Base(1), MessageType::File];
+    assert_eq!(run_fixture(&q).unwrap()["total"], 6);
+    q.selection.filters.matching = Some(Matching::All);
+    let row = run_fixture(&q).unwrap();
+    assert_eq!(row["total"], 1);
+    assert_eq!(row["results"][0]["matched_in"], json!(["content"]));
+    assert_eq!(row["results"][0]["sender_username"], A);
+    q.scope = Scope::Stats {
+        chats: vec![],
+        bucket: Bucket::Day,
+    };
+    assert_eq!(run_fixture(&q).unwrap()["total"], 1);
+    q = history(Default::default());
+    q.selection.filters.msg_type = vec![MessageType::File, MessageType::Link, MessageType::File];
+    assert_eq!(apps(&q)["total"], 3);
+    q.selection.filters.msg_type.push(MessageType::Base(49));
+    assert_eq!(apps(&q)["total"], 10);
+}
+
+#[test]
+fn compressed_quote_and_packed_app_type_are_searchable() {
+    let xml="<msg><appmsg><type>57</type><title>OK</title><refermsg><displayname>Alice</displayname><svrid>9007199254740993</svrid><content>试验</content></refermsg></appmsg></msg>";
+    let c = db();
+    add(&c, G, 1, 101, 1, 1, (57_i64 << 32) | 49, "");
+    c.execute(
+        &format!(
+            "UPDATE {} SET message_content=?, WCDB_CT_message_content=4",
+            table_name(G)
+        ),
+        [zstd::encode_all(xml.as_bytes(), 1).unwrap()],
+    )
+    .unwrap();
+    let mut q = query(Scope::Search {
+        chats: vec![G.into()],
+    });
+    q.selection.filters.terms = vec!["Alice: 试验".into(), "svrid".into()];
+    q.selection.filters.matching = Some(Matching::All);
+    q.selection.filters.msg_type = vec![MessageType::Base(49)];
+    let result = execute(&q, &names(), vec![("first".into(), c)], json!({})).unwrap();
+    let row = &result["results"][0];
+    assert_eq!(row["quote"]["server_id"], "9007199254740993");
+    assert_eq!(row["quote"]["sender"], "Alice");
+    assert_eq!(row["sender_username"], A);
+    assert_eq!(row["matched_in"], json!(["content", "raw"]));
+}
+
+#[test]
+fn structured_file_quote_forward_and_private_mode() {
+    let mut file = json!({});
+    attach_type_fields(&mut file,49,"<appmsg><type>6</type><title>课程.xlsx</title><appattach><totallen>500</totallen><fileext>xlsx</fileext></appattach></appmsg>");
+    assert_eq!(
+        file["file"],
+        json!({"name":"课程.xlsx","size_bytes":500,"extension":"xlsx"})
+    );
+    let mut forward = json!({});
+    attach_type_fields(&mut forward,49,"<appmsg><type>19</type><recorditem><dataitem><sourcename>A</sourcename><datadesc>B</datadesc></dataitem></recorditem></appmsg>");
+    assert_eq!(forward["forward"]["items"][0]["sender"], "A");
+    let mut q = history(Default::default());
+    q.selection.filters.msg_type = vec![MessageType::Quote];
+    let result = apps(&q);
+    assert!(result["messages"][0]["quote"]["sender"].is_null());
+    assert!(result["messages"][0].get("quote").is_some());
+    q.selection.filters.privacy.exclude_sender.push(B.into());
+    assert!(apps(&q)["messages"][0].get("quote").is_none());
+}
+
+#[test]
+fn optional_app_stats_and_projection_preserve_metadata() {
+    let mut q = stats(&[], None, Bucket::Day);
+    assert!(apps(&q).get("by_appmsg_type").is_none());
+    q.with_meta = true;
+    let stats = apps(&q);
+    assert_eq!(stats["by_appmsg_type"]["file"], 2);
+    assert_eq!(stats["by_appmsg_type"]["unknown"], 2);
+    let mut data = run_fixture(&history(Default::default())).unwrap();
+    let cursor = data["next_cursor"].clone();
+    project(&mut data, &["content".into()]);
+    assert_eq!(data["messages"][0].as_object().unwrap().len(), 1);
+    assert_eq!(data["next_cursor"], cursor);
+    assert!(data.get("meta").is_some());
+}
+
+#[test]
+fn bounded_history_matches_full_scan_on_both_orders_and_time_ties() {
+    for order in [Order::Asc, Order::Desc] {
+        let mut q = history(Default::default());
+        q.selection.order = Some(order);
+        q.since = Some(101);
+        q.selection.all = true;
+        let expected = run_fixture(&q).unwrap();
+        q.selection.all = false;
+        q.limit = 1;
+        let mut seen = Vec::new();
+        for _ in 0..10 {
+            let result = run_fixture(&q).unwrap();
+            assert_eq!(result["total"], expected["total"]);
+            seen.extend(result["messages"].as_array().unwrap().iter().cloned());
+            if result["has_more"] == false {
+                break;
+            }
+            q.selection.cursor = Some(result["next_cursor"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(Value::Array(seen), expected["messages"]);
+    }
+}
+
+#[test]
+fn filter_chat_type_before_resolving_duplicate_names() {
+    let mut n = names();
+    n.map.insert(A.into(), "项目小组".into());
+    let mut q = history(Position::default());
+    q.scope = Scope::History {
+        chat: "项目小组".into(),
+        position: Position::default(),
+    };
+    assert!(execute(&q, &n, shards(), json!({})).is_err());
+    q.selection.filters.chat_type.push("group".into());
+    assert_eq!(execute(&q, &n, shards(), json!({})).unwrap()["username"], G);
+    n.map.insert("another@chatroom".into(), "项目小组".into());
+    assert!(execute(&q, &n, shards(), json!({})).is_err());
+}
+
+#[test]
+fn moments_match_body_and_xml_author_and_report_coverage() {
+    let c = db();
+    c.execute_batch("CREATE TABLE SnsTimeLine(tid INTEGER, user_name TEXT, content TEXT)")
+        .unwrap();
+    for (id, author, time, body) in [
+        (1, A, 30, "A&amp;B"),
+        (2, A, 20, "x%_y"),
+        (3, B, 10, "x%_y"),
+    ] {
+        let content = format!("<TimelineObject><username>{author}</username><createTime>{time}</createTime><contentDesc>{body}</contentDesc><title>x%_y</title></TimelineObject>");
+        c.execute(
+            "INSERT INTO SnsTimeLine VALUES(?, '', ?)",
+            rusqlite::params![id, content],
+        )
+        .unwrap();
+    }
+    let (rows, total, partial) =
+        query_moments(&c, Some("%_"), Some(A), Some(20), None, 10, 3).unwrap();
+    assert!(!partial);
+    assert_eq!(total, 1);
+    assert_eq!(rows[0].content, "x%_y");
+    let (rows, _, _) = query_moments(&c, Some("A&B"), None, None, None, 10, 3).unwrap();
+    assert_eq!(rows[0].content, "A&B");
+    let (rows, total, partial) = query_moments(&c, None, None, None, None, 1, 2).unwrap();
+    assert!(partial);
+    assert_eq!(total, 2);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].create_time, 20);
+}
+
+#[test]
+fn partial_results_have_actionable_warnings() {
+    for meta in [
+        json!({"sessions_failed":1}),
+        json!({"sessions_requested":2,"sessions_covered":1}),
+        json!({"scan_limit_reached":true}),
+        json!({"pending_sessions":1}),
+    ] {
+        assert_eq!(
+            crate::cli::output::warning_lines(&json!({"meta":meta})).len(),
+            1
+        );
+    }
+    assert!(crate::cli::output::warning_lines(
+        &json!({"meta":{"sessions_requested":1,"sessions_covered":1}})
+    )
+    .is_empty());
+}
+
+#[test]
+fn retry_if_session_snapshot_leads_even_after_a_nonempty_page() {
+    let changed = vec![(A.to_owned(), 104), (G.to_owned(), 103)];
+    let mut progress = HashMap::new();
+    let mut rows = vec![
+        json!({"username":A,"timestamp":101}),
+        json!({"username":G,"timestamp":103}),
+    ];
+    assert!(!finish_batch(&mut rows, 10, &mut progress));
+    assert_eq!(pending_sessions(&changed, &progress), 1);
+    let mut later = vec![json!({"username":A,"timestamp":104})];
+    assert!(!finish_batch(&mut later, 10, &mut progress));
+    assert_eq!(pending_sessions(&changed, &progress), 0);
 }

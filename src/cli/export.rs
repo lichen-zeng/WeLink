@@ -22,6 +22,10 @@ pub fn cmd_export(
         opts,
     )?;
     // Use one exact resolution and ordering policy for every output format.
+    anyhow::ensure!(
+        scan.selection.fields.is_empty() || matches!(format.as_str(), "json" | "jsonl" | "yaml"),
+        "--fields 仅用于 JSON、JSONL、YAML 导出"
+    );
     scan.selection.full = true;
     if scan.selection.all && scan.selection.order.is_none() {
         scan.selection.order = Some(Order::Asc);
@@ -213,7 +217,7 @@ pub(crate) fn stream_rows(
 
 // Write into the destination directory so rename never crosses file systems.
 // A failed page or broken writer must not replace an existing good export.
-fn save_output(
+pub(super) fn save_output(
     path: &std::path::Path,
     write: impl FnOnce(&mut dyn std::io::Write) -> Result<usize>,
 ) -> Result<usize> {

@@ -34,7 +34,7 @@ pub struct ResolvedAttachment {
 }
 
 /// 仅 schema lookup（不去找本地 .dat）。
-/// 用于 `welink attachments` 列表时填 `md5` 字段——文件可能根本不在本地。
+/// 用于 `welink media list` 列表时填 `md5` 字段——文件可能根本不在本地。
 #[derive(Debug, Clone)]
 pub struct AttachmentMetadata {
     pub md5: String,

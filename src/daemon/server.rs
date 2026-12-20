@@ -219,8 +219,8 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
                 Err(e) => Response::err(e.to_string()),
             }
         }
-        Contacts { query, limit } => {
-            match query::q_contacts(&names_arc, query.as_deref(), limit).await {
+        Contacts { query, chat_type, limit } => {
+            match query::q_contacts(&names_arc, query.as_deref(), &chat_type, limit) {
                 Ok(v) => Response::ok(v),
                 Err(e) => Response::err(e.to_string()),
             }
@@ -239,13 +239,13 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
             Err(e) => Response::err(e.to_string()),
         },
         NewMessages {
-            stream,
+            baseline,
             state,
             limit,
             with_meta,
             debug_source,
         } => {
-            match query::q_new_messages(db, &names_arc, state, limit, stream, with_meta, debug_source).await
+            match query::q_new_messages(db, &names_arc, state, limit, baseline, with_meta, debug_source).await
             {
                 Ok(v) => Response::ok(v),
                 Err(e) => Response::err(e.to_string()),
@@ -277,7 +277,7 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
             since,
             until,
             user,
-        } => match query::q_sns_feed(db, &names_arc, limit, since, until, user.as_deref()).await {
+        } => match query::q_sns_feed(db, &names_arc, None, limit, since, until, user.as_deref()).await {
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
@@ -288,10 +288,10 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
             until,
             user,
         } => {
-            match query::q_sns_search(
+            match query::q_sns_feed(
                 db,
                 &names_arc,
-                &keyword,
+                Some(&keyword),
                 limit,
                 since,
                 until,
@@ -411,6 +411,7 @@ async fn reload_config(
         eprintln!("[server] reload: 加载联系人失败: {}", e);
         Names {
             map: Default::default(),
+            profiles: Default::default(),
             md5_to_uname: Default::default(),
             msg_db_keys: Vec::new(),
             biz_msg_db_keys: Vec::new(),

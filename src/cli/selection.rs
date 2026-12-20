@@ -77,7 +77,11 @@ pub fn visible_rows(rows: &mut Vec<Value>, privacy: &Privacy) {
     if privacy == &Privacy::default() {
         return;
     }
-    rows.retain(|row| {
+    rows.retain_mut(|row| {
+        if let Some(obj) = row.as_object_mut() {
+            obj.remove("quote");
+            obj.remove("forward");
+        }
         let Some(chat) = row["username"].as_str().filter(|c| !c.is_empty()) else {
             return false;
         };
@@ -87,7 +91,12 @@ pub fn visible_rows(rows: &mut Vec<Value>, privacy: &Privacy) {
 }
 
 pub fn request(mut scan: Scan) -> Result<Request> {
-    let fast = scan.selection == Selection::default() && !scan.count_by_chat;
+    // The fast index supports one positional term, with no other filters.
+    let terms = std::mem::take(&mut scan.selection.filters.terms);
+    let fast = scan.selection == Selection::default()
+        && !scan.count_by_chat
+        && (terms.is_empty() || (matches!(scan.scope, Scope::Search { .. }) && terms.len() == 1));
+    scan.selection.filters.terms = terms;
     load_privacy(&mut scan.selection.filters.privacy)?;
     if scan.selection.filters.from_me {
         let id = std::env::var("WELINK_SELF_ID")
@@ -122,7 +131,8 @@ pub fn request(mut scan: Scan) -> Result<Request> {
                     debug_source,
                 })
             }
-            Scope::Search { keyword, chats } if offset == 0 => {
+            Scope::Search { chats } if offset == 0 => {
+                let keyword = scan.selection.filters.terms.remove(0);
                 return Ok(Request::Search {
                     keyword,
                     chats: (!chats.is_empty()).then_some(chats),
@@ -132,7 +142,7 @@ pub fn request(mut scan: Scan) -> Result<Request> {
                     msg_type: None,
                     with_meta,
                     debug_source,
-                })
+                });
             }
             Scope::Timeline { chats } if chats.is_empty() => {
                 return Ok(Request::Timeline {
@@ -164,13 +174,13 @@ pub fn show(scan: Scan, opts: OutputOpts) -> Result<()> {
 // Keep the legacy strict timestamp cursor semantics when combining filters.
 pub fn lower(since: Option<i64>, before: Option<i64>) -> Result<Option<i64>> {
     let bound = before
-        .map(|b| b.checked_add(1).context("before 超出时间范围"))
+        .map(|b| b.checked_add(1).context("--newer-than 超出时间范围"))
         .transpose()?;
     Ok(since.into_iter().chain(bound).max())
 }
 pub fn upper(until: Option<i64>, after: Option<i64>) -> Result<Option<i64>> {
     let bound = after
-        .map(|a| a.checked_sub(1).context("after 超出时间范围"))
+        .map(|a| a.checked_sub(1).context("--older-than 超出时间范围"))
         .transpose()?;
     Ok(until.into_iter().chain(bound).min())
 }
@@ -233,9 +243,9 @@ mod tests {
             "stats test --type miniprogram --bucket month",
             "export test --format csv --all --type quote",
             "export x --format jsonl --all --order asc --type text",
-            "search abc --talker x --in y --sender p --count-by-chat",
+            "search abc --in x --in y --sender p --count-by-chat",
             "history x --after-sort-seq 42 --order asc --limit 1",
-            "timeline --in x --deep --chat-type private,group --exclude-chat t --exclude-sender q",
+            "timeline --in x --full --chat-type private,group --exclude-chat t --exclude-sender q",
         ] {
             Cli::try_parse_from(std::iter::once("welink").chain(args.split_whitespace())).unwrap();
         }
@@ -315,7 +325,7 @@ mod tests {
         )?
         .command;
         let Commands::Search {
-            args,
+            mut args,
             keyword,
             chats,
             limit,
@@ -325,8 +335,9 @@ mod tests {
         else {
             unreachable!()
         };
+        args.selection.filters.terms.extend(keyword);
         let mut scan = args.build(
-            Scope::Search { keyword, chats },
+            Scope::Search { chats },
             limit,
             OutputOpts {
                 json: true,
@@ -373,5 +384,51 @@ mod tests {
         ] {
             assert!(parsed_search(args).is_err(), "{args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn canonical_query_names_without_legacy_aliases() {
+    use super::Cli;
+    use clap::Parser;
+    let parse =
+        |s: &str| Cli::try_parse_from(std::iter::once("welink").chain(s.split_whitespace()));
+    for s in [
+        "sessions",
+        "moments feed --author A",
+        "moments search abc",
+        "moments notifications",
+        "articles --account test",
+        "media list chat --type image",
+        "media export id -o x.jpg",
+        "contacts --chat-type group,official",
+        "unread --chat-type official",
+        "watch --interval-ms 250",
+        "history g --older-than 12 --newer-than 1",
+        "search a b --match all --type file,link --type quote --fields time,content",
+        "export g --keyword test -f csv",
+        "doctor",
+    ] {
+        parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+    }
+    for s in [
+        "sns-feed",
+        "sns-search word",
+        "sns-notifications",
+        "biz-articles",
+        "attachments g",
+        "extract id -o x",
+        "unread --filter official",
+        "search a --talker x",
+        "search a --deep",
+        "watch --interval 20",
+        "moments feed --user A",
+        "media list g --kind image",
+        "history g --before 12",
+        "history g --after 12",
+        "history g --fields invalid",
+    ] {
+        assert!(parse(s).is_err(), "{s}");
     }
 }

@@ -1,8 +1,8 @@
-use anyhow::Result;
-use crate::ipc::Request;
-use super::history::{parse_time, parse_time_end};
+use super::history::range;
+use super::output::{print_value, resolve};
 use super::transport;
-use super::output::{resolve, print_value};
+use crate::ipc::Request;
+use anyhow::Result;
 
 pub fn cmd_sns_notifications(
     limit: usize,
@@ -11,8 +11,7 @@ pub fn cmd_sns_notifications(
     include_read: bool,
     json: bool,
 ) -> Result<()> {
-    let since_ts = since.as_deref().map(parse_time).transpose()?;
-    let until_ts = until.as_deref().map(parse_time_end).transpose()?;
+    let (since_ts, until_ts) = range(&mut Default::default(), since.as_deref(), until.as_deref())?;
 
     let req = Request::SnsNotifications {
         limit,
@@ -21,8 +20,6 @@ pub fn cmd_sns_notifications(
         include_read,
     };
     let resp = transport::send(req)?;
-    let data = resp.data.get("notifications")
-        .cloned()
-        .unwrap_or(serde_json::Value::Array(vec![]));
-    print_value(&data, &resolve(json))
+    super::output::emit_warnings(&resp.data);
+    print_value(&resp.data, &resolve(json))
 }

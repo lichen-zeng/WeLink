@@ -63,10 +63,12 @@ pub fn parse_time_or_unix(s: &str) -> Result<i64> {
     absolute(s.trim(), false)
 }
 
-pub fn parse_time(s: &str) -> Result<i64> {
+#[cfg(test)]
+fn parse_time(s: &str) -> Result<i64> {
     bound(s, false, chrono::Local::now().timestamp(), &mut false)
 }
-pub fn parse_time_end(s: &str) -> Result<i64> {
+#[cfg(test)]
+fn parse_time_end(s: &str) -> Result<i64> {
     bound(s, true, chrono::Local::now().timestamp(), &mut false)
 }
 

@@ -14,8 +14,11 @@ pub enum Order {
 #[derive(Args, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Selection {
+    /// 按逗号选择消息字段，保留外层分页和完整性信息
+    #[arg(long,value_delimiter=',',value_parser=["message_id","local_id","sort_seq","server_id","timestamp","time","username","chat","chat_type","is_group","sender","sender_username","sender_group_nickname","sender_contact_display","content","type","type_id","type_code","appmsg_type","appmsg_type_id","url","file","quote","forward","matched_in","is_anchor"])]
+    pub fields: Vec<String>,
     /// 扫描所有已知普通消息分片，不采用最近会话窗口或全文索引
-    #[arg(long, visible_alias = "deep")]
+    #[arg(long)]
     pub full: bool,
     /// 返回全部匹配项（按结果量占用内存）
     #[arg(long, conflicts_with_all=["limit","offset","cursor"])]
@@ -36,9 +39,15 @@ pub struct Selection {
 #[derive(Args, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Filters {
+    /// 筛选消息关键词，可重复
+    #[arg(long = "keyword", value_name = "WORD")]
+    pub terms: Vec<String>,
+    /// 多关键词匹配方式，默认任意一个命中
+    #[arg(long = "match", value_enum)]
+    pub matching: Option<Matching>,
     /// 消息类型 text/image/voice/video/card/sticker/location/link/file/quote/forward/miniprogram/appmsg/call/system/revoke 或数字
-    #[arg(long = "type", value_name = "TYPE")]
-    pub msg_type: Option<MessageType>,
+    #[arg(long = "type", value_name = "TYPE", value_delimiter = ',')]
+    pub msg_type: Vec<MessageType>,
 
     /// 只看指定发送者的账号 ID，可重复
     #[arg(long, value_name = "ID")]
@@ -50,7 +59,7 @@ pub struct Filters {
     #[command(flatten)]
     pub privacy: Privacy,
     /// 只看指定会话类型，可重复或用逗号分隔
-    #[arg(long, value_delimiter=',', value_parser=["private","group","official_account","folded"])]
+    #[arg(long, value_delimiter=',', value_parser=["private","group","official","folded"])]
     pub chat_type: Vec<String>,
 }
 
@@ -194,6 +203,13 @@ pub enum Bucket {
     Month,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Matching {
+    Any,
+    All,
+}
+
 // A cursor carries the reference second used to resolve relative time filters.
 // The daemon still checks the normalized filters and order before continuing.
 #[derive(Serialize, Deserialize)]
@@ -225,22 +241,10 @@ impl Position {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
-    History {
-        chat: String,
-        position: Position,
-    },
-    Search {
-        keyword: String,
-        chats: Vec<String>,
-    },
-    Timeline {
-        chats: Vec<String>,
-    },
-    Stats {
-        chats: Vec<String>,
-        keyword: Option<String>,
-        bucket: Bucket,
-    },
+    History { chat: String, position: Position },
+    Search { chats: Vec<String> },
+    Timeline { chats: Vec<String> },
+    Stats { chats: Vec<String>, bucket: Bucket },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -304,14 +308,18 @@ impl Scan {
                 "统计仅接受 1 到 1000 的 --top，不支持分页或排序"
             );
         }
-        if let Scope::Search { keyword, .. }
-        | Scope::Stats {
-            keyword: Some(keyword),
-            ..
-        } = &self.scope
-        {
-            ensure!(!keyword.trim().is_empty(), "关键词不能为空");
-        }
+        let f = &s.filters;
+        ensure!(
+            f.terms.iter().all(|k| !k.trim().is_empty())
+                && (!f.terms.is_empty()
+                    || (!matches!(self.scope, Scope::Search { .. }) && f.matching.is_none())),
+            "关键词不能为空"
+        );
+        ensure!(
+            s.fields.is_empty()
+                || (!self.count_by_chat && !matches!(self.scope, Scope::Stats { .. })),
+            "汇总查询不支持 --fields"
+        );
         if let Scope::History { position: p, .. } = &self.scope {
             let anchors = [
                 p.around_id.is_some(),

@@ -1,46 +1,12 @@
 //! `welink watch` — 轮询 session 变更并打印新消息事件
 
+use super::new_messages::Checkpoint;
 use super::output::{print_value, OutputOpts};
 use super::transport;
 use crate::ipc::Request;
 use anyhow::Result;
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
-
-fn state_file() -> PathBuf {
-    crate::config::cli_dir().join("watch_state.json")
-}
-
-fn load_state() -> HashMap<String, i64> {
-    let Ok(text) = std::fs::read_to_string(state_file()) else {
-        return HashMap::new();
-    };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return HashMap::new();
-    };
-    v.get("sessions")
-        .and_then(|s| s.as_object())
-        .map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| v.as_i64().map(|t| (k.clone(), t)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn save_state(map: &HashMap<String, i64>) -> Result<()> {
-    let path = state_file();
-    if let Some(p) = path.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    std::fs::write(
-        path,
-        serde_json::to_string_pretty(&serde_json::json!({ "sessions": map }))?,
-    )?;
-    Ok(())
-}
 
 fn file_mtime_ns(p: &std::path::Path) -> u64 {
     std::fs::metadata(p)
@@ -76,44 +42,44 @@ pub fn cmd_watch(
 ) -> Result<()> {
     super::selection::load_privacy(&mut privacy)?;
     let interval = Duration::from_millis(interval_ms.max(200));
-    let mut state = load_state();
+    let path = crate::config::cli_dir().join("watch_state.json");
     anyhow::ensure!(limit > 0, "limit 必须为正");
     let mut last_mtime = 0;
+    let mut retry_at = None;
     eprintln!(
         "watching session.db(+wal) (poll {}ms). Ctrl+C 退出…",
         interval.as_millis()
     );
 
     // 首次：若无 state，只同步快照不刷屏
-    if state.is_empty() {
-        let resp = transport::send(Request::NewMessages {
-            stream: jsonl,
-            state: None,
-            limit,
-            with_meta: false,
-            debug_source: false,
-        })?;
-        if let Some(obj) = resp.data.get("new_state").and_then(|v| v.as_object()) {
-            state = obj
-                .iter()
-                .filter_map(|(k, v)| v.as_i64().map(|t| (k.clone(), t)))
-                .collect();
-            save_state(&state)?;
-            eprintln!("已建立 baseline（{} 会话），等待新消息…", state.len());
+    let mut state = match Checkpoint::load(&path)? {
+        Some(c) => c,
+        None => {
+            let mut resp = transport::send(Request::NewMessages {
+                baseline: true,
+                state: None,
+                limit,
+                with_meta: false,
+                debug_source: false,
+            })?;
+            let c = Checkpoint::take(&mut resp.data)?;
+            c.save(&path)?;
+            eprintln!("已建立 baseline（{} 会话），等待新消息…", c.sessions.len());
+            c
         }
-    }
+    };
 
     loop {
         thread::sleep(interval);
         let mt = session_source_mtime();
-        if mt != 0 && mt == last_mtime {
+        if mt != 0 && mt == last_mtime && retry_at.is_none_or(|t| std::time::Instant::now() < t) {
             continue;
         }
 
         // 偶发错误（daemon 重启中 / 单次查询失败）不应带崩整个 watch 循环
-        let resp = match transport::send(Request::NewMessages {
-            stream: jsonl,
-            state: Some(state.clone()),
+        let mut resp = match transport::send(Request::NewMessages {
+            baseline: false,
+            state: Some(state.sessions.clone()),
             limit,
             with_meta: false,
             debug_source: false,
@@ -125,11 +91,12 @@ pub fn cmd_watch(
             }
         };
 
-        let mut messages = resp.data["messages"].clone();
+        let next = Checkpoint::take(&mut resp.data)?;
+        super::output::emit_warnings(&resp.data);
+        let mut messages = resp.data["messages"].take();
         let rows = messages
             .as_array_mut()
             .ok_or_else(|| anyhow::anyhow!("响应缺少 messages 数组"))?;
-        let n = rows.len();
         super::selection::visible_rows(rows, &privacy);
         if jsonl {
             write_events(std::io::stdout().lock(), rows)?;
@@ -153,13 +120,16 @@ pub fn cmd_watch(
             }
         }
         // Only advance after successful output. Drain full batches without waiting for another write.
-        last_mtime = if n >= limit { 0 } else { mt };
-        if let Some(obj) = resp.data.get("new_state").and_then(|v| v.as_object()) {
-            state = obj
-                .iter()
-                .filter_map(|(k, v)| v.as_i64().map(|t| (k.clone(), t)))
-                .collect();
-            save_state(&state)?;
+        std::io::Write::flush(&mut std::io::stdout())?;
+        last_mtime = if resp.data["has_more"] == true { 0 } else { mt };
+        retry_at = (resp.data["meta"]["pending_sessions"]
+            .as_u64()
+            .unwrap_or_default()
+            > 0)
+        .then(|| std::time::Instant::now() + Duration::from_secs(30));
+        if state.sessions != next.sessions {
+            next.save(&path)?;
+            state = next;
         }
     }
 }
@@ -190,4 +160,41 @@ mod tests {
         assert_eq!(event["content"], "line1\nline2");
         assert!(write_events(&mut [0u8; 1][..], &mut rows).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn checkpoint_distinguishes_missing_empty_and_corrupt_snapshots() {
+    let dir = std::env::temp_dir().join(format!(
+        "welink-checkpoint-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("state.json");
+    assert!(Checkpoint::load(&path).unwrap().is_none());
+    for bytes in [
+        "{",
+        "{}",
+        "{\"sessions\":{\"a\":-1}}",
+        "{\"sessions\":{\"a\":false}}",
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        assert!(Checkpoint::load(&path).is_err());
+    }
+    let mut data = serde_json::json!({"new_state":{},"messages":[]});
+    let c = Checkpoint::take(&mut data).unwrap();
+    assert!(data.get("new_state").is_none());
+    c.save(&path).unwrap();
+    assert!(Checkpoint::load(&path)
+        .unwrap()
+        .unwrap()
+        .sessions
+        .is_empty());
+    assert!(Checkpoint::take(&mut data).is_err());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

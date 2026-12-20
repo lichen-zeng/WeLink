@@ -78,10 +78,10 @@ enum Commands {
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         /// 游标：只返回比该时间更旧的消息（Unix 秒或日期；通常传上一页最旧 timestamp）
-        #[arg(long)]
+        #[arg(long = "older-than")]
         after: Option<String>,
         /// 游标：只返回比该时间更新的消息
-        #[arg(long)]
+        #[arg(long = "newer-than")]
         before: Option<String>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
@@ -94,10 +94,11 @@ enum Commands {
         /// 按会话统计全部匹配记录，不输出原文
         #[arg(long, conflicts_with_all = ["limit", "offset", "cursor", "all", "order"])]
         count_by_chat: bool,
-        /// 搜索关键词
-        keyword: String,
+        /// 搜索关键词，可指定多个
+        #[arg(required=true)]
+        keyword: Vec<String>,
         /// 限定聊天（可多次指定）
-        #[arg(long = "in", visible_alias = "talker", value_name = "CHAT")]
+        #[arg(long = "in", value_name = "CHAT")]
         chats: Vec<String>,
         /// 结果数量
         #[arg(short = 'n', long, default_value = "20")]
@@ -106,8 +107,11 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 查看联系人
+    /// 查询联系人、群聊及公众号
     Contacts {
+        /// 按会话类型筛选，可重复或逗号分隔
+        #[arg(long, value_delimiter=',', value_parser=["private","group","official","folded"])]
+        chat_type: Vec<String>,
         /// 按名字过滤
         #[arg(short = 'q', long)]
         query: Option<String>,
@@ -139,8 +143,8 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
-        /// 按会话类型过滤，逗号分隔。示例：--filter private,group 只看真人的未读
-        #[arg(long, value_name = "TYPES", value_delimiter = ',',
+        /// 按会话类型过滤，逗号分隔。示例：--chat-type private,group 只看真人的未读
+        #[arg(long = "chat-type", value_name = "TYPES", value_delimiter = ',',
               value_parser = ["all", "private", "group", "official", "folded"])]
         filter: Vec<String>,
         /// 输出 JSON（默认 YAML）
@@ -159,7 +163,7 @@ enum Commands {
     NewMessages {
         #[command(flatten)]
         privacy: Privacy,
-        /// 显示数量上限
+        /// 每批目标条数，保留末秒内的全部消息
         #[arg(short = 'n', long, default_value = "200")]
         limit: usize,
         /// 输出 JSON（默认 YAML）
@@ -184,44 +188,13 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 朋友圈互动通知：别人对我的朋友圈点赞/评论 + 我评过的帖子下的跟帖
-    SnsNotifications {
-        /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
-        limit: usize,
-        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间，日期包含当日
-        #[arg(long)]
-        until: Option<String>,
-        /// 包含已读通知（默认仅未读）
-        #[arg(long)]
-        include_read: bool,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 朋友圈时间线：按时间/作者筛选本地缓存的朋友圈
-    SnsFeed {
-        /// 显示数量
-        #[arg(short = 'n', long, default_value = "20")]
-        limit: usize,
-        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间，日期包含当日
-        #[arg(long)]
-        until: Option<String>,
-        /// 只看指定作者（昵称 / 备注名 / 微信 ID，模糊匹配）
-        #[arg(long)]
-        user: Option<String>,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
+    /// 朋友圈动态、搜索与互动通知
+    Moments {
+        #[command(subcommand)]
+        action: MomentsAction,
     },
     /// 查询公众号文章推送（本地缓存）
-    BizArticles {
+    Articles {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
@@ -237,64 +210,6 @@ enum Commands {
         /// 只看有未读的公众号，每个公众号取最新 1 篇
         #[arg(long)]
         unread: bool,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 朋友圈全文搜索：匹配正文关键词
-    SnsSearch {
-        /// 关键词
-        keyword: String,
-        /// 结果数量
-        #[arg(short = 'n', long, default_value = "20")]
-        limit: usize,
-        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间，日期包含当日
-        #[arg(long)]
-        until: Option<String>,
-        /// 限定作者（昵称 / 备注名 / 微信 ID）
-        #[arg(long)]
-        user: Option<String>,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 列出某会话的图片附件，返回不透明 attachment_id
-    Attachments {
-        /// 会话名称（联系人显示名 / wxid / @chatroom username 都可以）
-        chat: String,
-        /// 类型（当前仅支持 image）
-        #[arg(long = "kind", value_name = "KIND",
-              value_parser = ["image", "img"])]
-        kinds: Vec<String>,
-        /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
-        limit: usize,
-        /// 分页偏移
-        #[arg(long, default_value = "0")]
-        offset: usize,
-        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间，日期包含当日
-        #[arg(long)]
-        until: Option<String>,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 把单个 attachment_id 对应的资源解密写到指定文件路径
-    Extract {
-        /// 由 `welink attachments` 输出的不透明 ID（base64url 字符串）
-        attachment_id: String,
-        /// 输出文件路径（绝对或相对当前工作目录均可；扩展名建议保留为 .jpg 等）
-        #[arg(short = 'o', long)]
-        output: String,
-        /// 目标已存在时覆盖
-        #[arg(long)]
-        overwrite: bool,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -326,12 +241,12 @@ enum Commands {
         #[arg(long, conflicts_with_all = ["limit", "offset", "cursor", "all", "order"])]
         count_by_chat: bool,
         /// 限定会话，可重复
-        #[arg(long = "in", visible_alias = "talker", value_name = "CHAT")]
+        #[arg(long = "in", value_name = "CHAT")]
         chats: Vec<String>,
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         /// 游标：只返回比该时间更旧的消息
-        #[arg(long)]
+        #[arg(long = "older-than")]
         after: Option<String>,
         #[arg(long)]
         json: bool,
@@ -344,15 +259,15 @@ enum Commands {
         #[arg(long, conflicts_with = "json")]
         jsonl: bool,
         /// 轮询间隔毫秒
-        #[arg(long, default_value = "1500")]
+        #[arg(long = "interval-ms", default_value = "1500")]
         interval: u64,
-        /// 每轮拉取条数，JSONL 模式会保留末秒内的全部消息
+        /// 每轮拉取条数，保留末秒内的全部消息
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         #[arg(long)]
         json: bool,
     },
-    /// 媒体工具（语音等）
+    /// 列出和导出本地媒体
     Media {
         #[command(subcommand)]
         action: MediaAction,
@@ -384,7 +299,106 @@ enum KeyAction {
 }
 
 #[derive(Subcommand)]
+enum MomentsAction {
+    /// 朋友圈互动通知：别人对我的朋友圈点赞/评论 + 我评过的帖子下的跟帖
+    Notifications {
+        /// 显示数量
+        #[arg(short = 'n', long, default_value = "50")]
+        limit: usize,
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
+        #[arg(long)]
+        since: Option<String>,
+        /// 结束时间，日期包含当日
+        #[arg(long)]
+        until: Option<String>,
+        /// 包含已读通知（默认仅未读）
+        #[arg(long)]
+        include_read: bool,
+        /// 输出 JSON（默认 YAML）
+        #[arg(long)]
+        json: bool,
+    },
+    /// 朋友圈时间线：按时间/作者筛选本地缓存的朋友圈
+    Feed {
+        /// 显示数量
+        #[arg(short = 'n', long, default_value = "20")]
+        limit: usize,
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
+        #[arg(long)]
+        since: Option<String>,
+        /// 结束时间，日期包含当日
+        #[arg(long)]
+        until: Option<String>,
+        /// 只看指定作者（昵称 / 备注名 / 微信 ID，模糊匹配）
+        #[arg(long = "author")]
+        user: Option<String>,
+        /// 输出 JSON（默认 YAML）
+        #[arg(long)]
+        json: bool,
+    },
+    /// 朋友圈全文搜索：匹配正文关键词
+    Search {
+        /// 关键词
+        keyword: String,
+        /// 结果数量
+        #[arg(short = 'n', long, default_value = "20")]
+        limit: usize,
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
+        #[arg(long)]
+        since: Option<String>,
+        /// 结束时间，日期包含当日
+        #[arg(long)]
+        until: Option<String>,
+        /// 限定作者（昵称 / 备注名 / 微信 ID）
+        #[arg(long = "author")]
+        user: Option<String>,
+        /// 输出 JSON（默认 YAML）
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum MediaAction {
+    /// 列出某会话的图片附件，返回不透明 attachment_id
+    List {
+        /// 会话名称（联系人显示名 / wxid / @chatroom username 都可以）
+        chat: String,
+        /// 类型（当前仅支持 image）
+        #[arg(long = "type", value_name = "TYPE",
+              value_parser = ["image"])]
+        kinds: Vec<String>,
+        /// 显示数量
+        #[arg(short = 'n', long, default_value = "50")]
+        limit: usize,
+        /// 分页偏移
+        #[arg(long, default_value = "0")]
+        offset: usize,
+        /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
+        #[arg(long)]
+        since: Option<String>,
+        /// 结束时间，日期包含当日
+        #[arg(long)]
+        until: Option<String>,
+        /// 输出 JSON（默认 YAML）
+        #[arg(long)]
+        json: bool,
+    },
+    /// 把单个 attachment_id 对应的资源解密写到指定文件路径
+    Export {
+        /// 由 `welink media list` 输出的不透明 ID（base64url 字符串）
+        attachment_id: String,
+        /// 输出文件路径（绝对或相对当前工作目录均可；扩展名建议保留为 .jpg 等）
+        #[arg(short = 'o', long)]
+        output: String,
+        /// 目标已存在时覆盖
+        #[arg(long)]
+        overwrite: bool,
+        /// 输出 JSON（默认 YAML）
+        #[arg(long)]
+        json: bool,
+    },
+
     /// 按 svr_id 从 message/media_0.db 导出语音 silk 原始数据
     Voice {
         /// 消息 server id / svr_id
@@ -479,7 +493,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                 debug_source: base_debug_source,
             },
         ),
-        Commands::Contacts { query, limit, json } => contacts::cmd_contacts(query, limit, json),
+        Commands::Contacts { query, chat_type, limit, json } => contacts::cmd_contacts(query, chat_type, limit, json),
         Commands::Export {
             args,
             chat,
@@ -538,29 +552,31 @@ fn dispatch(cli: Cli) -> Result<()> {
             query,
             json,
         } => favorites::cmd_favorites(limit, fav_type, query, json),
-        Commands::SnsNotifications {
-            limit,
-            since,
-            until,
-            include_read,
-            json,
-        } => sns_notifications::cmd_sns_notifications(limit, since, until, include_read, json),
-        Commands::SnsFeed {
-            limit,
-            since,
-            until,
-            user,
-            json,
-        } => sns_feed::cmd_sns_feed(limit, since, until, user, json),
-        Commands::SnsSearch {
-            keyword,
-            limit,
-            since,
-            until,
-            user,
-            json,
-        } => sns_search::cmd_sns_search(keyword, limit, since, until, user, json),
-        Commands::BizArticles {
+        Commands::Moments { action } => match action {
+            MomentsAction::Notifications {
+                limit,
+                since,
+                until,
+                include_read,
+                json,
+            } => sns_notifications::cmd_sns_notifications(limit, since, until, include_read, json),
+            MomentsAction::Feed {
+                limit,
+                since,
+                until,
+                user,
+                json,
+            } => sns_feed::cmd_sns_feed(limit, since, until, user, json),
+            MomentsAction::Search {
+                keyword,
+                limit,
+                since,
+                until,
+                user,
+                json,
+            } => sns_search::cmd_sns_search(keyword, limit, since, until, user, json),
+        },
+        Commands::Articles {
             limit,
             account,
             since,
@@ -568,33 +584,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             unread,
             json,
         } => biz_articles::cmd_biz_articles(limit, account, since, until, unread, json),
-        Commands::Attachments {
-            chat,
-            kinds,
-            limit,
-            offset,
-            since,
-            until,
-            json,
-        } => attachments::cmd_attachments(
-            chat,
-            kinds,
-            limit,
-            offset,
-            since,
-            until,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
-        ),
-        Commands::Extract {
-            attachment_id,
-            output,
-            overwrite,
-            json,
-        } => extract::cmd_extract(attachment_id, output, overwrite, json),
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
         Commands::Doctor { json, fix } => doctor::cmd_doctor(json, fix),
         Commands::Key { action } => match action {
@@ -639,6 +628,33 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Media { action } => match action {
+            MediaAction::List {
+                chat,
+                kinds,
+                limit,
+                offset,
+                since,
+                until,
+                json,
+            } => attachments::cmd_attachments(
+                chat,
+                kinds,
+                limit,
+                offset,
+                since,
+                until,
+                OutputOpts {
+                    json,
+                    with_meta: base_with_meta,
+                    debug_source: base_debug_source,
+                },
+            ),
+            MediaAction::Export {
+                attachment_id,
+                output,
+                overwrite,
+                json,
+            } => extract::cmd_extract(attachment_id, output, overwrite, json),
             MediaAction::Voice {
                 svr_id,
                 chat,
@@ -664,7 +680,7 @@ mod clap_msg_type_wiring_tests {
                 .unwrap_or_else(|e| panic!("--type {ty} must parse: {e}"));
             match cli.command {
                 super::Commands::History { args, .. } => {
-                    assert_eq!(args.selection.filters.msg_type, Some(ty.parse().unwrap()));
+                    assert_eq!(args.selection.filters.msg_type, vec![ty.parse().unwrap()]);
                 }
                 _ => panic!("expected History for --type {ty}"),
             }
@@ -677,14 +693,14 @@ mod clap_msg_type_wiring_tests {
             .expect("search --type appmsg");
         match s.command {
             super::Commands::Search { args, .. } => {
-                assert_eq!(args.selection.filters.msg_type, Some("appmsg".parse().unwrap()));
+                assert_eq!(args.selection.filters.msg_type, vec!["appmsg".parse().unwrap()]);
             }
             _ => panic!("expected Search"),
         }
         let t = Cli::try_parse_from(["welink", "timeline", "--type", "57"]).expect("timeline --type 57");
         match t.command {
             super::Commands::Timeline { args, .. } => {
-                assert_eq!(args.selection.filters.msg_type, Some("57".parse().unwrap()));
+                assert_eq!(args.selection.filters.msg_type, vec!["57".parse().unwrap()]);
             }
             _ => panic!("expected Timeline"),
         }

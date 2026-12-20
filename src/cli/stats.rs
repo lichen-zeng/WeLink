@@ -11,9 +11,6 @@ pub struct StatsArgs {
     /// 限定会话，可重复
     #[arg(long = "in", value_name = "CHAT")]
     chats: Vec<String>,
-    /// 仅统计匹配该关键词的消息
-    #[arg(long)]
-    keyword: Option<String>,
     /// 趋势粒度，周从星期一开始
     #[arg(long, default_value = "day")]
     bucket: Bucket,
@@ -47,7 +44,6 @@ impl StatsArgs {
                 selection,
                 scope: Scope::Stats {
                     chats: self.chats,
-                    keyword: self.keyword,
                     bucket: self.bucket,
                 },
                 limit: self.top,

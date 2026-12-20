@@ -1,13 +1,13 @@
 use anyhow::Result;
 
-use super::history::{parse_time, parse_time_end};
+use super::history::range;
 use super::output::{emit_warnings, print_response, OutputOpts};
 use super::transport;
 use crate::ipc::Request;
 
-/// `welink attachments` — 列出指定会话的附件消息（默认 image，可多选）。
+/// `welink media list` — 列出指定会话的附件消息（默认 image，可多选）。
 ///
-/// 输出每条 `attachment_id`，再传给 `welink extract` 才真正读 message_resource.db
+/// 输出每条 `attachment_id`，再传给 `welink media export` 才真正读 message_resource.db
 /// 与本地 .dat 解码。这一步只查 `Msg_<chat>` 表，几千条群聊也能秒返。
 pub fn cmd_attachments(
     chat: String,
@@ -18,8 +18,7 @@ pub fn cmd_attachments(
     until: Option<String>,
     opts: OutputOpts,
 ) -> Result<()> {
-    let since_ts = since.as_deref().map(parse_time).transpose()?;
-    let until_ts = until.as_deref().map(parse_time_end).transpose()?;
+    let (since_ts, until_ts) = range(&mut Default::default(), since.as_deref(), until.as_deref())?;
     let (with_meta, debug_source) = opts.request_flags();
 
     // CLI 收上来的 Vec<String> 为空时按默认（image）走，让 daemon 决定 fallback。
