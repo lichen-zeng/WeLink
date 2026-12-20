@@ -23,6 +23,7 @@ pub mod stats;
 pub mod timeline;
 pub mod transport;
 pub mod unread;
+pub mod update;
 pub mod watch;
 
 use self::output::OutputOpts;
@@ -228,6 +229,18 @@ enum Commands {
         #[arg(long)]
         fix: bool,
     },
+    /// 更新到 GitHub 上发布的最新正式版
+    Update {
+        /// 只检查是否有新版本，不下载
+        #[arg(long)]
+        check: bool,
+        /// 即使已是最新版本（或源码构建）也重新安装最新正式版
+        #[arg(long)]
+        force: bool,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// 密钥管理
     Key {
         #[command(subcommand)]
@@ -430,6 +443,7 @@ pub enum DaemonCommands {
 }
 
 pub fn run() {
+    update::cleanup_previous_update();
     let cli = Cli::parse();
     if let Err(e) = dispatch(cli) {
         eprintln!("错误: {}", e);
@@ -586,6 +600,7 @@ fn dispatch(cli: Cli) -> Result<()> {
         } => biz_articles::cmd_biz_articles(limit, account, since, until, unread, json),
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
         Commands::Doctor { json, fix } => doctor::cmd_doctor(json, fix),
+        Commands::Update { check, force, json } => update::cmd_update(check, force, json),
         Commands::Key { action } => match action {
             KeyAction::Extract { hook_seconds } => key_cmd::cmd_key_extract(hook_seconds),
             KeyAction::List { json, show_secrets } => key_cmd::cmd_key_list(json, show_secrets),
@@ -717,5 +732,29 @@ mod clap_msg_type_wiring_tests {
             msg.contains("未知消息类型") || msg.contains("nope"),
             "unexpected error: {msg}"
         );
+    }
+
+    #[test]
+    fn update_flags_parse() {
+        let cli = Cli::try_parse_from(["welink", "update"]).expect("update");
+        match cli.command {
+            super::Commands::Update { check, force, json } => {
+                assert!(!check && !force && !json);
+            }
+            _ => panic!("expected Update"),
+        }
+        let cli = Cli::try_parse_from(["welink", "update", "--check", "--json"])
+            .expect("update --check --json");
+        match cli.command {
+            super::Commands::Update { check, force, json } => {
+                assert!(check && !force && json);
+            }
+            _ => panic!("expected Update"),
+        }
+        let cli = Cli::try_parse_from(["welink", "update", "--force"]).expect("update --force");
+        assert!(matches!(
+            cli.command,
+            super::Commands::Update { force: true, .. }
+        ));
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "welink"
-version = "0.2.1-dev.4"
+version = "0.2.1-dev.5"
 edition = "2021"
 description = "WeLink — WeChat 4.x (macOS/Linux) local data CLI — decrypt SQLCipher DBs, query chat history, watch new messages"
 license = "Apache-2.0"
@@ -56,6 +56,11 @@ base64 = "0.22"
 # 正则表达式
 regex = "1"
 roxmltree = "0.20"
+
+# 自更新（welink update）：语义化版本比较 + HTTPS 下载
+# native-tls：Windows 用 SChannel、macOS 用 Security.framework、Linux 复用已 vendored 的 OpenSSL
+semver = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "vendored"] }
 
 # IPC Windows named pipe（Unix 直接用 tokio::net::UnixListener）
 [target.'cfg(windows)'.dependencies]

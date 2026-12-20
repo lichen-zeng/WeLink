@@ -2,7 +2,7 @@
 
 # 微令 · WeLink
 
-**从命令行查询本地微信数据**
+**把微信接入你的 AI Agent**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#安装)
@@ -14,75 +14,74 @@
 
 ---
 
-## AI Agent Skill
+> [!TIP]
+> **🤖 不想自己敲命令？把下面这段话发给你的 AI Agent（Claude Code、Codex、Cursor 等），让它替你安装。**
+>
+> ```text
+> 请帮我在这台电脑上安装「微令 · WeLink」（GitHub 私有仓库 lichen-zeng/welink）。
+> 1. 用 GitHub CLI 读取安装说明：gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/SKILL.md
+> 2. 按其中「安装」一节，为我的系统安装最新正式版 welink，并运行 welink --version 确认。
+> 3. 运行 npx skills add lichen-zeng/welink -g 把 WeLink Skill 装给你自己，以后我问微信相关的问题时直接调用 welink。
+> 4. 首次初始化需要管理员权限，还需要我登录微信：请把需要我亲自执行的命令和操作告诉我，不要替我输入密码。
+> 5. 我完成初始化后，运行 welink doctor 和 welink sessions -n 5 检查是否正常。
+> ```
+>
+> 仓库目前为私有，Agent 需要借助你电脑上**已登录且有仓库访问权限**的 GitHub CLI（先运行一次 `gh auth login`）。
 
-通过 [skills CLI](https://github.com/vercel-labs/skills) 一键安装到 Claude Code、Cursor、Codex 等 agent：
+---
 
-```bash
-npx skills add lichen-zeng/welink
-```
+## 微令是做什么的
 
-或全局安装：
+你的工作安排、家人叮嘱、朋友推荐的餐厅、客户发来的报价单，大多躺在微信里，而 AI 助手却看不见它们。每次想让 AI 帮忙，你只能把聊天记录一段段截图、复制、粘贴，信息越积越多，这样做越来越费劲。
 
-```bash
-npx skills add lichen-zeng/welink -g
-```
+**微令（WeLink）就是这扇门**。它在你自己的电脑上读取微信 4.x 的本地加密数据库，把会话、聊天记录、联系人、群成员、收藏和朋友圈整理成结构化的 JSON / YAML，交给 Claude Code、Codex、Cursor 这样的 AI Agent 使用。装好之后，你可以直接对 Agent 说：
 
-安装后 agent 会自动读取 `SKILL.md`，了解如何安装和调用 welink。
+- 「这周工作群里有谁 @ 我？有没有我还没回复的事情？」
+- 「把我和张三上个月聊过的报价整理成一张表格。」
+- 「家族群今天在聊什么？用三句话告诉我。」
+- 「帮我找出去年有人推荐过的那本书。」
 
-源码与发布仓库：[lichen-zeng/welink](https://github.com/lichen-zeng/welink)。
+Agent 会自己调用 `welink` 查询、筛选、汇总，再把结果告诉你。微令**只读、完全本地**：它不会替你发消息，数据库也不会上传到任何服务器。名字里的「微」指微信，「令」指命令行，意思是给微信配一条 AI 能听懂的命令行。
 
 ---
 
 ## 特性
 
-- **零依赖安装** — 单一 Rust 二进制，一行命令装完
-- **毫秒级响应** — 后台 daemon 持久缓存解密数据库，mtime 不变则复用
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` / `stats` / `media list` 默认返回 `{..., meta}` wrapper，agent 能直接消费 freshness / source 信息
-- **完全本地** — 数据不出本机，实时解密，无需全量预解密
+- **开箱即用**：单一 Rust 二进制，一行命令安装，`welink update` 一行命令升级
+- **毫秒级响应**：后台 daemon 持久缓存解密数据库，mtime 不变则复用
+- **AI 友好**：`history` / `search` / `sessions` / `new-messages` / `stats` / `media list` 默认返回 `{..., meta}` wrapper，agent 能直接读取 freshness / source 信息
+- **完全本地**：数据不出本机，实时解密，无需全量预解密
 
 ---
 
 ## 安装
 
-> **当前仓库 [lichen-zeng/welink](https://github.com/lichen-zeng/welink) 为 private。**
-> 匿名 `curl` / 公开 npm 旧包（`@jackwener/wx-cli@0.3.0`）**拿不到**本仓库最新二进制。  
-> 有仓库读权限时，请用下面的 **源码构建**（推荐）。
+> **准备工作**：仓库 [lichen-zeng/welink](https://github.com/lichen-zeng/welink) 当前为 **private**，下载发布包需要有仓库访问权限的 GitHub 账号。推荐安装 [GitHub CLI](https://cli.github.com/) 并运行一次 `gh auth login`；也可以设置环境变量 `GH_TOKEN`（需 Contents 只读权限）。
 
-### 从源码构建（推荐）
+### 方式一：让 AI Agent 安装（推荐）
+
+把[页首的提示词](#微令--welink)发给你的 Agent 即可。Agent 会读取 [`SKILL.md`](SKILL.md)，按下面的步骤完成安装，并在需要你操作的时候停下来。
+
+### 方式二：一行命令安装
+
+**macOS / Linux**：安装到 `~/.local/bin`，不需要 sudo。
 
 ```bash
-git clone git@github.com:lichen-zeng/welink.git && cd welink
-cargo build --release
-# 安装到用户 PATH（覆盖旧版）
-mkdir -p ~/.local/bin
-cp target/release/welink ~/.local/bin/welink
-welink --version   # 应显示当前 Cargo.toml 版本，如 0.2.0
+gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/install.sh | bash
 ```
 
-Windows：
+**Windows（PowerShell）**：安装到 `%LOCALAPPDATA%\welink` 并自动加入用户 PATH。
 
 ```powershell
-git clone git@github.com:lichen-zeng/welink.git
-cd welink
-cargo build --release
-# 将 target\release\welink.exe 放到 PATH 目录
+gh api -H "Accept: application/vnd.github.raw" repos/lichen-zeng/welink/contents/install.ps1 | Out-String | Invoke-Expression
 ```
 
-### 已有 clone 时升级
-
-```bash
-git pull
-cargo build --release
-cp target/release/welink ~/.local/bin/welink
-```
+脚本会自动识别平台，下载最新正式版，确认程序能运行后再安装。若提示 `~/.local/bin` 不在 PATH 中，按提示把它加入 `~/.zshrc` 或 `~/.bashrc`。想装到其他目录时，设置 `WELINK_INSTALL_DIR`，例如 `WELINK_INSTALL_DIR=/usr/local/bin`。
 
 <details>
-<summary>其他方式（需仓库权限 / 发布配置）</summary>
+<summary>手动下载发布包</summary>
 
-**GitHub Release 预编译包**（仓库 private 时仅协作者可见）
-
-从 [Releases](https://github.com/lichen-zeng/welink/releases) 下载：
+从 [Releases](https://github.com/lichen-zeng/welink/releases/latest) 下载对应平台的文件：
 
 | 平台 | 文件 |
 |------|------|
@@ -93,28 +92,58 @@ cp target/release/welink ~/.local/bin/welink
 | Windows x86_64 | `welink-windows-x86_64.exe` |
 
 ```bash
-chmod +x welink-macos-arm64 && mv welink-macos-arm64 ~/.local/bin/welink
-```
-
-**一键脚本**（raw 链接在 private 仓库下对匿名用户 404；有权限时可用 `gh` 下载 release asset）
-
-```bash
-# 需已登录 gh 且对 lichen-zeng/welink 有读权限
-gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink
+# 以 Apple Silicon Mac 为例
+mkdir -p ~/.local/bin
+gh release download -R lichen-zeng/welink -p 'welink-macos-arm64' -O ~/.local/bin/welink --clobber
 chmod +x ~/.local/bin/welink
+welink --version
 ```
-
-`install.sh` / `install.ps1` 仍维护在仓库内，仓库公开或 raw 可访问后可再启用：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/lichen-zeng/welink/main/install.sh | bash
-```
-
-**npm**
-
-WeLink 没有公开的 npm 发行包。`@jackwener/wx-cli` 属于上游项目。
 
 </details>
+
+<details>
+<summary>从源码构建</summary>
+
+需要 Rust 工具链（[rustup](https://rustup.rs)）。
+
+```bash
+git clone git@github.com:lichen-zeng/welink.git && cd welink
+cargo build --release
+mkdir -p ~/.local/bin
+cp target/release/welink ~/.local/bin/welink
+welink --version
+```
+
+Windows 构建后，把 `target\release\welink.exe` 放到 PATH 中的目录。源码构建的程序请用 `git pull && cargo build --release` 升级。
+
+</details>
+
+### 更新
+
+从 `v0.2.1` 起，一行命令即可升级到 GitHub 上发布的最新正式版：
+
+```bash
+welink update            # 下载并替换为最新正式版
+welink update --check    # 只检查有没有新版本
+```
+
+- `welink update` 依次使用环境变量 `GH_TOKEN` / `GITHUB_TOKEN`、已登录的 GitHub CLI 或匿名访问来读取发布信息。仓库为私有时，需要前两种之一。
+- 下载后会核对文件大小、GitHub 提供的 SHA-256 摘要，并运行新程序确认版本号，全部通过才替换。替换前会停止旧版 daemon，下次查询自动启动新版本。
+- 程序装在需要管理员权限的目录（如 `/usr/local/bin`）时，替换这一步会调用 `sudo`。Windows 上旧文件会改名为 `welink.exe.old`，下次运行时自动清理。
+- 开发版（如 `0.2.1-dev.5`）的版本号高于上一个正式版，因此会提示「无需更新」。加 `--force` 可强制重装最新正式版。
+
+`v0.2.0` 及更早版本还没有 `update` 命令，请用上面的一行命令重新安装一次。
+
+### AI Agent Skill
+
+通过 [skills CLI](https://github.com/vercel-labs/skills) 把 WeLink Skill 安装到 Claude Code、Cursor、Codex 等 agent：
+
+```bash
+npx skills add lichen-zeng/welink        # 安装到当前项目
+npx skills add lichen-zeng/welink -g     # 全局安装
+```
+
+安装后 agent 会自动读取 [`SKILL.md`](SKILL.md)，了解如何安装、初始化和调用 welink。仓库为私有时，需要本机 git 能访问该仓库（例如已运行 `gh auth setup-git`，或配置了 SSH key）。
 
 ---
 
@@ -157,7 +186,8 @@ sudo welink key extract --hook-seconds 90
 **Linux**
 
 ```bash
-sudo welink init
+# Linux 的 sudo 通常会重置 PATH，用绝对路径调用最稳妥
+sudo "$(command -v welink)" init
 ```
 
 **Windows**（以管理员身份运行 PowerShell）
@@ -203,7 +233,7 @@ welink key set message/message_1.db <64hex>   # 手动写入并校验
 
 ### 消息
 
-以下示例适用于 `v0.2.1-dev.4`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
+以下示例适用于 `v0.2.1-dev.5`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
 
 ```bash
 welink sessions                                      # 最近 20 个会话
@@ -442,7 +472,9 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 | 问题 | 处理 |
 |------|------|
 | `meta.unknown_shards` / doctor 缺关键分片 | `sudo welink key extract --hook-seconds 90`，等待时打开相关聊天 |
-| `welink --version` 偏旧 | `git pull && cargo build --release && cp target/release/welink ~/.local/bin/welink` |
+| `welink --version` 偏旧 | `welink update`；源码构建的程序用 `git pull && cargo build --release` |
+| `welink update` 提示 HTTP 404 / 401 | 仓库为私有：先 `gh auth login` 登录有权限的账号，或设置 `GH_TOKEN` |
+| `sudo welink` 提示找不到命令（Linux） | 改用 `sudo "$(command -v welink)" ...` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
 | daemon 无响应 | `welink daemon stop` 后任意查询会自动重启 |
@@ -452,7 +484,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 ## 从 v0.1.x 升级与发行说明
 
 - **版本规划**：`v0.1.0` / `v0.1.1` 为旧架构正式版本（已归档至 `legacy/v0.1` 分支）；`v0.2.0-dev.1` 为新架构品牌迁移开发版本；`v0.2.0` 为新架构初始基线，后续功能增强自 `v0.2.1` 开始。
-- **自动更新兼容性**：旧版 `v0.1.1` 的 `welink update` 仅识别带版本号的压缩包 `welink-v0.2.0-macos-arm64.tar.gz`（含 `SKILL.md` 及摘要校验）；新架构发行构建产出裸二进制 `welink-macos-arm64`、`welink-windows-x86_64.exe` 等，且本阶段暂不提供 `update` 子命令，因此 **v0.1.1 无法通过自动更新原地升级到 v0.2.0**。
+- **自动更新**：新架构从 `v0.2.1` 起提供 `welink update`，直接下载 Release 中的裸二进制（`welink-macos-arm64`、`welink-windows-x86_64.exe` 等）并校验 SHA-256。旧版 `v0.1.1` 的 `welink update` 只识别带版本号的压缩包（如 `welink-v0.2.0-macos-arm64.tar.gz`），`v0.2.0` 没有 `update` 命令，因此从这两个版本升级时，需要用[一行命令安装](#方式二一行命令安装)重新安装一次，之后即可使用 `welink update`。
 - **配置文件优先级**。WeLink 依次查找当前工作目录、可执行文件所在目录和 `~/.welink/` 中的 `config.json`，使用第一份存在的文件。虽然用户目录和后台服务名称与 `wx-cli-again` 分开，前两个目录中的同名配置仍可能被两者共用。请勿在不可信的项目目录中运行查询。
 - **私有仓库与 npm**：当前仓库为私有仓库，无公开发布至 npm registry 的计划；CI 中的 npm 发布任务已停用，所有 `npm/` 包元数据均已标记 `"private": true`。
 

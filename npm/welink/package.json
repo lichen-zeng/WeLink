@@ -1,6 +1,6 @@
 {
   "name": "@lichen-zeng/welink",
-  "version": "0.2.1-dev.4",
+  "version": "0.2.1-dev.5",
   "description": "Query your local WeChat data from the command line. Designed for LLM agent tool calls.",
   "bin": {
     "welink": "bin/welink.js"
@@ -13,11 +13,11 @@
     "install.js"
   ],
   "optionalDependencies": {
-    "@lichen-zeng/welink-darwin-arm64": "0.2.1-dev.4",
-    "@lichen-zeng/welink-darwin-x64": "0.2.1-dev.4",
-    "@lichen-zeng/welink-linux-x64": "0.2.1-dev.4",
-    "@lichen-zeng/welink-linux-arm64": "0.2.1-dev.4",
-    "@lichen-zeng/welink-win32-x64": "0.2.1-dev.4"
+    "@lichen-zeng/welink-darwin-arm64": "0.2.1-dev.5",
+    "@lichen-zeng/welink-darwin-x64": "0.2.1-dev.5",
+    "@lichen-zeng/welink-linux-x64": "0.2.1-dev.5",
+    "@lichen-zeng/welink-linux-arm64": "0.2.1-dev.5",
+    "@lichen-zeng/welink-win32-x64": "0.2.1-dev.5"
   },
   "engines": {
     "node": ">=14"
