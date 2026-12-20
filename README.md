@@ -203,7 +203,7 @@ welink key set message/message_1.db <64hex>   # 手动写入并校验
 
 ### 消息
 
-以下示例适用于 `v0.2.1-dev.3`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
+以下示例适用于 `v0.2.1-dev.4`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
 
 ```bash
 welink sessions                                      # 最近 20 个会话
@@ -219,10 +219,16 @@ welink search "会议" --in "工作群" --since 2026-01-01
 welink search "预算" "审批" --match all --type file,quote --json
 welink history "工作群" --since 7d --fields time,sender,content,message_id --json
 welink timeline --in "工作群" --in "项目组" --since today --json
+welink timeline --full -n 50 --json
+welink timeline --full -n 50 --cursor "上一页的next_cursor" --json
 welink watch --jsonl --interval-ms 1500
 ```
 
-多关键词默认匹配任意一个，用 `--match all` 要求同一条消息包含全部关键词。要核对索引以外的记录，请加 `--full`。检查 `meta.partial` 和警告，结果不完整时不要将空结果解释成没有记录。
+多关键词默认匹配任意一个，用 `--match all` 要求同一条消息包含全部关键词。需要核对索引外的普通消息或获取可定位的 `message_id` 时，请用 `search --full`。索引结果的 `message_id` 和 `server_id` 为 `null`。
+
+- `history`、`timeline`、`search` 默认最新在前。`--fields` 只改变消息字段，所选字段缺失时返回 `null`。读取锚点上下文和增量消息时，默认最早在前。
+- 普通 `timeline` 在近期会话中选最新消息，不限制每个会话所占的比例。超出会话窗口时 `meta.partial` 为真。连续翻页请从第一页就用 `--full`。显式 `--offset`（包括 0）也会查询全部已知普通消息分片。
+- 已识别的会话在时间段内没有匹配记录时，查询成功并返回空数组。名称不明确、锚点无效或无法读取已知消息分片时，命令以非零状态退出。
 
 `new-messages` 首次读取最近 24 小时，后续按进度读取。`has_more` 为真时继续运行。`watch` 首次只建立快照。两者分别记录进度，遇到同秒消息时一批可能超过指定条数。需要核对迟到的记录时，用 `history` 按时间复查。
 
@@ -232,13 +238,13 @@ welink watch --jsonl --interval-ms 1500
 
 群聊里的 `last_sender`、`sender` 和 `stats` 的 `top_senders` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages` / `media list` 以及 `stats.top_senders`，在群聊上下文里还会附带稳定身份三件套：
+`history` / `timeline` / `search` / `new-messages` / `media list` 以及 `stats.top_senders`，在群聊上下文里还会附带稳定身份三件套：
 
 - `sender_username`：稳定 wxid，用来区分两个昵称同名的成员
 - `sender_contact_display`：通讯录里的显示名（备注 > 昵称 > wxid 兜底）
 - `sender_group_nickname`：群名片本身（同 `sender` 的来源，方便机器读取时不必再解析）
 
-解析不到 wxid 时（id2u 没命中且老格式 `wxid_xxx:\n...` 前缀也不存在）这三字段不会输出，避免伪造空字段污染下游过滤。
+消息的发送者无法识别时，`sender_username` 为 `null`，联系人显示名和群昵称可省略。检查 `meta.partial` 和 `meta.scope` 后再解释空结果。
 
 `history` / `search` / `sessions` / `unread` / `new-messages` / `stats` / `media list` 现在都会附带 `meta`：
 

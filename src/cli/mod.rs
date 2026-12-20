@@ -60,7 +60,7 @@ enum Commands {
     /// 列出最近会话
     Sessions {
         /// 会话数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = selection::positive_limit)]
         limit: usize,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
@@ -75,7 +75,7 @@ enum Commands {
         /// 聊天对象名称（支持模糊匹配）
         chat: String,
         /// 消息数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         /// 游标：只返回比该时间更旧的消息（Unix 秒或日期；通常传上一页最旧 timestamp）
         #[arg(long = "older-than")]
@@ -101,7 +101,7 @@ enum Commands {
         #[arg(long = "in", value_name = "CHAT")]
         chats: Vec<String>,
         /// 结果数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = selection::positive_limit)]
         limit: usize,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
@@ -116,7 +116,7 @@ enum Commands {
         #[arg(short = 'q', long)]
         query: Option<String>,
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
@@ -129,7 +129,7 @@ enum Commands {
         /// 聊天对象名称
         chat: String,
         /// 最多导出条数
-        #[arg(short = 'n', long, default_value = "500")]
+        #[arg(short = 'n', long, default_value = "500", value_parser = selection::positive_limit)]
         limit: usize,
         /// 输出格式 [markdown|txt|json|jsonl|csv|yaml]
         #[arg(short = 'f', long, default_value = "markdown", value_parser = ["markdown", "txt", "json", "jsonl", "csv", "yaml"])]
@@ -141,7 +141,7 @@ enum Commands {
     /// 显示有未读消息的会话
     Unread {
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = selection::positive_limit)]
         limit: usize,
         /// 按会话类型过滤，逗号分隔。示例：--chat-type private,group 只看真人的未读
         #[arg(long = "chat-type", value_name = "TYPES", value_delimiter = ',',
@@ -164,7 +164,7 @@ enum Commands {
         #[command(flatten)]
         privacy: Privacy,
         /// 每批目标条数，保留末秒内的全部消息
-        #[arg(short = 'n', long, default_value = "200")]
+        #[arg(short = 'n', long, default_value = "200", value_parser = selection::positive_limit)]
         limit: usize,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
@@ -175,7 +175,7 @@ enum Commands {
     /// 查看微信收藏内容
     Favorites {
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         /// 类型过滤 [text|image|article|card|video]
         #[arg(long = "type", value_name = "TYPE",
@@ -196,7 +196,7 @@ enum Commands {
     /// 查询公众号文章推送（本地缓存）
     Articles {
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         /// 限定公众号（名称模糊匹配）
         #[arg(long)]
@@ -243,7 +243,7 @@ enum Commands {
         /// 限定会话，可重复
         #[arg(long = "in", value_name = "CHAT")]
         chats: Vec<String>,
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         /// 游标：只返回比该时间更旧的消息
         #[arg(long = "older-than")]
@@ -262,7 +262,7 @@ enum Commands {
         #[arg(long = "interval-ms", default_value = "1500")]
         interval: u64,
         /// 每轮拉取条数，保留末秒内的全部消息
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         #[arg(long)]
         json: bool,
@@ -303,7 +303,7 @@ enum MomentsAction {
     /// 朋友圈互动通知：别人对我的朋友圈点赞/评论 + 我评过的帖子下的跟帖
     Notifications {
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
@@ -321,7 +321,7 @@ enum MomentsAction {
     /// 朋友圈时间线：按时间/作者筛选本地缓存的朋友圈
     Feed {
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = selection::positive_limit)]
         limit: usize,
         /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
@@ -341,7 +341,7 @@ enum MomentsAction {
         /// 关键词
         keyword: String,
         /// 结果数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = selection::positive_limit)]
         limit: usize,
         /// 起始时间，如 7d、12h、today、本地日期时间、RFC3339、Unix 秒
         #[arg(long)]
@@ -369,7 +369,7 @@ enum MediaAction {
               value_parser = ["image"])]
         kinds: Vec<String>,
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = selection::positive_limit)]
         limit: usize,
         /// 分页偏移
         #[arg(long, default_value = "0")]

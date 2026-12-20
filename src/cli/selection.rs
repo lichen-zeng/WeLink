@@ -9,6 +9,14 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::io::Write;
 
+pub(super) fn positive_limit(value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0 && *n <= i64::MAX as usize)
+        .ok_or_else(|| "limit 必须是正整数，且不能超过 64 位有符号整数范围".into())
+}
+
 #[derive(clap::Args, Default)]
 pub struct QueryArgs {
     #[command(flatten)]
@@ -31,9 +39,8 @@ impl QueryArgs {
             self.since.as_deref(),
             self.until.as_deref(),
         )?;
-        // Search indexes cannot skip an offset before merging results. Even
-        // explicit --offset 0 should use the same backend as the next page.
-        if self.offset.is_some() && matches!(scope, Scope::Search { .. }) {
+        // Explicit --offset 0 must use the same source as the next page.
+        if self.offset.is_some() && matches!(scope, Scope::Search { .. } | Scope::Timeline { .. }) {
             self.selection.full = true;
         }
         let (with_meta, debug_source) = opts.request_flags();
@@ -91,12 +98,6 @@ pub fn visible_rows(rows: &mut Vec<Value>, privacy: &Privacy) {
 }
 
 pub fn request(mut scan: Scan) -> Result<Request> {
-    // The fast index supports one positional term, with no other filters.
-    let terms = std::mem::take(&mut scan.selection.filters.terms);
-    let fast = scan.selection == Selection::default()
-        && !scan.count_by_chat
-        && (terms.is_empty() || (matches!(scan.scope, Scope::Search { .. }) && terms.len() == 1));
-    scan.selection.filters.terms = terms;
     load_privacy(&mut scan.selection.filters.privacy)?;
     if scan.selection.filters.from_me {
         let id = std::env::var("WELINK_SELF_ID")
@@ -105,61 +106,6 @@ pub fn request(mut scan: Scan) -> Result<Request> {
         scan.selection.filters.from_me = false;
     }
     scan.validate()?;
-    // Only unfiltered requests may use the recent-session or index shortcuts.
-    if fast {
-        let Scan {
-            since,
-            until,
-            limit,
-            offset,
-            with_meta,
-            debug_source,
-            ..
-        } = scan;
-        match scan.scope {
-            Scope::History { chat, position } if position == Default::default() => {
-                return Ok(Request::History {
-                    chat,
-                    limit,
-                    offset,
-                    since,
-                    until,
-                    after_ts: None,
-                    before_ts: None,
-                    msg_type: None,
-                    with_meta,
-                    debug_source,
-                })
-            }
-            Scope::Search { chats } if offset == 0 => {
-                let keyword = scan.selection.filters.terms.remove(0);
-                return Ok(Request::Search {
-                    keyword,
-                    chats: (!chats.is_empty()).then_some(chats),
-                    limit,
-                    since,
-                    until,
-                    msg_type: None,
-                    with_meta,
-                    debug_source,
-                });
-            }
-            Scope::Timeline { chats } if chats.is_empty() => {
-                return Ok(Request::Timeline {
-                    limit,
-                    offset,
-                    since,
-                    until,
-                    after_ts: None,
-                    msg_type: None,
-                    with_meta,
-                    debug_source,
-                })
-            }
-            _ => {}
-        }
-    }
-
     Ok(Request::Scan {
         query: Box::new(scan),
     })
@@ -351,10 +297,10 @@ mod tests {
 
     #[test]
     fn fast_path_never_drops_a_filter() {
-        assert!(matches!(
-            parsed_search(&["--in", "xyz"]).unwrap(),
-            Request::Search { .. }
-        ));
+        let Request::Scan { query } = parsed_search(&["--in", "xyz"]).unwrap() else {
+            panic!()
+        };
+        assert!(query.simple());
         for args in [
             &["--type", "file"][..],
             &["--exclude-chat", "x"],
@@ -371,6 +317,73 @@ mod tests {
                 panic!()
             };
             query.validate().unwrap();
+            assert!(!query.simple(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_first_page_uses_same_source_as_subsequent_pages() {
+        let parse = |args: &[&str]| {
+            let cmd = Cli::try_parse_from(
+                ["welink", "timeline"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap()
+            .command;
+            let Commands::Timeline {
+                args, chats, limit, ..
+            } = cmd
+            else {
+                panic!()
+            };
+            args.build(
+                Scope::Timeline { chats },
+                limit,
+                OutputOpts {
+                    json: true,
+                    with_meta: false,
+                    debug_source: false,
+                },
+            )
+            .unwrap()
+        };
+        assert!(parse(&[]).simple());
+        assert!(parse(&["--fields", "content"]).simple());
+        for n in ["0", "50"] {
+            let q = parse(&["--offset", n]);
+            assert!(!q.simple());
+            assert!(q.selection.full);
+        }
+        let Request::Scan { query } = parsed_search(&["--fields", "content"]).unwrap() else {
+            panic!()
+        };
+        assert!(query.simple());
+    }
+
+    #[test]
+    fn invalid_limits_fail_before_connecting() {
+        for cmd in [
+            "sessions",
+            "contacts",
+            "unread",
+            "timeline",
+            "search a",
+            "history a",
+            "favorites",
+            "articles",
+            "moments feed",
+            "media list a",
+            "new-messages",
+            "watch",
+            "export a",
+        ] {
+            for limit in ["0", "9223372036854775808"] {
+                let args = std::iter::once("welink")
+                    .chain(cmd.split_whitespace())
+                    .chain(["--limit", limit]);
+                assert!(Cli::try_parse_from(args).is_err(), "{cmd} {limit}");
+            }
         }
     }
 

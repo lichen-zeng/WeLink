@@ -20,46 +20,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_false")]
         debug_source: bool,
     },
-    History {
-        chat: String,
-        #[serde(default = "default_limit_50")]
-        limit: usize,
-        #[serde(default)]
-        offset: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        until: Option<i64>,
-        /// 游标：create_time < after_ts（向更旧翻页，传上一页最旧一条的 timestamp）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        after_ts: Option<i64>,
-        /// 游标：create_time > before_ts（向更新翻页）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        before_ts: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        msg_type: Option<i64>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        with_meta: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        debug_source: bool,
-    },
-    Search {
-        keyword: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        chats: Option<Vec<String>>,
-        #[serde(default = "default_limit_20")]
-        limit: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        until: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        msg_type: Option<i64>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        with_meta: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        debug_source: bool,
-    },
     Contacts {
         chat_type: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,25 +150,7 @@ pub enum Request {
         #[serde(default)]
         overwrite: bool,
     },
-    /// 跨会话时间线（按时间合并多 chat 消息）
-    Timeline {
-        #[serde(default = "default_limit_50")]
-        limit: usize,
-        #[serde(default)]
-        offset: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        until: Option<i64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        after_ts: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        msg_type: Option<i64>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        with_meta: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        debug_source: bool,
-    },
+
 }
 
 /// daemon 的响应

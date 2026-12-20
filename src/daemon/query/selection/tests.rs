@@ -86,6 +86,15 @@ fn history(p: Position) -> Scan {
 fn all_chats() -> Scan {
     query(Scope::Timeline { chats: vec![] })
 }
+fn execute(
+    q: &Scan,
+    n: &Names,
+    connections: Vec<(String, Connection)>,
+    meta: Value,
+) -> Result<Value> {
+    super::execute(q, n, connections, meta, None)
+}
+
 fn run_fixture(q: &Scan) -> Result<Value> {
     execute(q, &names(), shards(), json!({}))
 }
@@ -357,13 +366,14 @@ fn incrementals_preserve_every_second_across_batches() {
     let mut state = HashMap::from([(G.to_string(), 99), (A.to_string(), 99)]);
     let mut seen = vec![];
     for round in 0..4 {
-        let mut rows: Vec<_> = incoming_rows(&c, &table_name(G), state[G], 2)
+        let mut rows: Vec<_> = incoming_rows(&c, G, "a", &names(), state[G], 2)
             .unwrap()
             .into_iter()
-            .map(|r| json!({"username":G,"id":r.0,"timestamp":r.2}))
+            .map(|(_, msg)| msg)
             .collect();
         if state[A] < 101 {
-            rows.push(json!({"username":A,"id":0,"timestamp":101}));
+            rows.push(json!({"username":A,"local_id":0,"timestamp":101}));
+            rows.sort_by_key(|m| m["timestamp"].as_i64());
         }
         let more = finish_batch(&mut rows, 2, &mut state);
         assert_eq!(more, round < 3);
@@ -371,7 +381,7 @@ fn incrementals_preserve_every_second_across_batches() {
             assert_eq!(state[A], 99);
             assert_eq!(rows.len(), 100);
         }
-        seen.extend(rows.iter().map(|m| m["id"].as_i64().unwrap()));
+        seen.extend(rows.iter().map(|m| m["local_id"].as_i64().unwrap()));
     }
     assert_eq!(
         seen,
@@ -418,7 +428,7 @@ fn fast_fts_filters_before_limit_and_returns_context_fields() {
     let (rows, covered) = query_fts_conn(
         c,
         Some(vec![G.into(), "unknown".into()]),
-        names().map,
+        &names(),
         "%_".into(),
         1,
         Some(90),
@@ -1020,4 +1030,269 @@ fn retry_if_session_snapshot_leads_even_after_a_nonempty_page() {
     let mut later = vec![json!({"username":A,"timestamp":104})];
     assert!(!finish_batch(&mut later, 10, &mut progress));
     assert_eq!(pending_sessions(&changed, &progress), 0);
+}
+
+fn busy_chat() -> Vec<(String, Connection)> {
+    let c = db();
+    for i in 1..=100 {
+        add(&c, G, i, 1000 + i / 3, 101 - i, 1, 1, "模拟");
+    }
+    vec![("fixture".into(), c)]
+}
+
+#[test]
+fn one_active_chat_fills_two_pages_and_matches_history() {
+    let mut q = all_chats();
+    q.limit = 50;
+    q.selection.full = false;
+    let first = super::execute(&q, &names(), busy_chat(), json!({}), Some(&[G.into()])).unwrap();
+    assert_eq!(first["count"], 50);
+    assert_eq!(first["meta"]["partial"], false);
+    assert!(first.get("total").is_none());
+    q.selection.full = true;
+    let exact = execute(&q, &names(), busy_chat(), json!({})).unwrap();
+    assert_eq!(first["messages"], exact["messages"]);
+    assert_eq!(exact["total"], 100);
+    q.offset = 50;
+    let second = execute(&q, &names(), busy_chat(), json!({})).unwrap();
+    assert_eq!(second["count"], 50);
+    assert_eq!(second["has_more"], false);
+    q.offset = 0;
+    q.selection.cursor = Some(exact["next_cursor"].as_str().unwrap().into());
+    assert_eq!(
+        execute(&q, &names(), busy_chat(), json!({})).unwrap()["messages"],
+        second["messages"]
+    );
+    let mut h = history(Default::default());
+    h.selection.all = true;
+    let all = execute(&h, &names(), busy_chat(), json!({})).unwrap();
+    let mut rows = first["messages"].as_array().unwrap().clone();
+    rows.extend(second["messages"].as_array().unwrap().clone());
+    assert_eq!(Value::Array(rows), all["messages"]);
+}
+
+#[test]
+fn recent_window_marks_real_truncation_and_never_expands_empty_sessions() {
+    let mut q = all_chats();
+    q.selection.full = false;
+    let recent =
+        |ids: &[String]| super::execute(&q, &names(), shards(), json!({}), Some(ids)).unwrap();
+    assert_eq!(recent(&[])["count"], 0);
+    let mut ids = vec![G.to_owned()];
+    ids.extend((1..session_cap(q.limit)).map(|i| format!("demo{i}")));
+    let exact = recent(&ids);
+    assert_eq!(exact["meta"]["session_cap_reached"], false);
+    ids.push(A.into());
+    let partial = recent(&ids);
+    assert_eq!(partial["meta"]["partial"], true);
+    assert_eq!(partial["meta"]["session_cap_reached"], true);
+    assert_eq!(partial["messages"], exact["messages"]);
+    assert!(!crate::cli::output::warning_lines(&partial).is_empty());
+    assert!(partial.get("next_cursor").is_none());
+}
+
+#[test]
+fn projection_preserves_same_second_selection_and_cursor() {
+    let mut h = history(Default::default());
+    h.selection.full = false;
+    h.limit = 1;
+    let fixture = || {
+        let c = db();
+        add(&c, G, 101, 110, 111, 1, 1, "最新");
+        add(&c, G, 102, 110, 109, 2, 1, "较早");
+        vec![("one".into(), c)]
+    };
+    let fetch = |q: &Scan| {
+        let mut data = execute(q, &names(), fixture(), json!({})).unwrap();
+        project(&mut data, &q.selection.fields);
+        data
+    };
+    let plain = fetch(&h);
+    assert_eq!(plain["messages"][0]["local_id"], 101);
+    h.selection.fields = vec!["message_id".into(), "content".into(), "file".into()];
+    assert!(h.simple());
+    let projected = fetch(&h);
+    let row = &projected["messages"][0];
+    assert_eq!(
+        *row,
+        json!({"content":"最新","message_id":plain["messages"][0]["message_id"],"file":null})
+    );
+    assert_eq!(projected["next_cursor"], plain["next_cursor"]);
+    h.selection.full = true;
+    assert_eq!(fetch(&h)["messages"], projected["messages"]);
+    h.selection.cursor = Some(plain["next_cursor"].as_str().unwrap().into());
+    assert_eq!(fetch(&h)["messages"][0]["content"], "较早");
+}
+
+#[test]
+fn recent_and_full_merge_shards_by_sequence_chat_and_local_id() {
+    let mut q = all_chats();
+    q.limit = 5;
+    let full = run_fixture(&q).unwrap();
+    q.selection.full = false;
+    let mut input = shards();
+    input.reverse();
+    let fast = super::execute(
+        &q,
+        &names(),
+        input,
+        json!({}),
+        Some(&[B.into(), A.into(), G.into()]),
+    )
+    .unwrap();
+    assert_eq!(fast["messages"], full["messages"]);
+}
+
+#[test]
+fn known_chat_empty_window_is_success_but_unresolved_names_and_bad_tables_fail() {
+    for full in [false, true] {
+        let mut q = history(Default::default());
+        q.selection.full = full;
+        q.since = Some(999);
+        for conn in [shards(), Vec::new()] {
+            let empty = execute(&q, &names(), conn, json!({})).unwrap();
+            assert_eq!(empty["count"], 0);
+            assert_eq!(empty["total"], 0);
+            assert_eq!(empty["messages"], json!([]));
+            assert_eq!(empty["has_more"], false);
+            assert_eq!(empty["meta"]["partial"], false);
+        }
+        let broken = db();
+        broken
+            .execute_batch(&format!(
+                "CREATE TABLE {}(local_id INTEGER);",
+                table_name(G)
+            ))
+            .unwrap();
+        assert!(execute(&q, &names(), vec![("broken".into(), broken)], json!({})).is_err());
+        for chat in ["同名", "不存在的测试群", "wxid_absent", "missing@chatroom"] {
+            q.scope = Scope::History {
+                chat: chat.into(),
+                position: Position::default(),
+            };
+            assert!(run_fixture(&q).is_err(), "{chat}");
+        }
+    }
+}
+
+#[test]
+fn stale_or_unknown_data_is_never_marked_complete_even_if_empty() {
+    let mut q = history(Default::default());
+    q.since = Some(999);
+    use crate::daemon::meta::MetaStatus;
+    for status in [
+        MetaStatus::PossiblyStale,
+        MetaStatus::PossiblyStaleUnknownShards,
+    ] {
+        let meta = result_meta(Meta {
+            status,
+            ..Default::default()
+        })
+        .unwrap();
+        let out = execute(&q, &names(), shards(), meta).unwrap();
+        assert_eq!(out["count"], 0);
+        assert_eq!(out["meta"]["partial"], true);
+    }
+}
+
+#[test]
+fn incremental_identity_matches_history_including_packed_types() {
+    let fixture = || {
+        let c = db();
+        add(
+            &c,
+            G,
+            1,
+            110,
+            111,
+            1,
+            (57_i64 << 32) | 49,
+            "<msg><appmsg><title>回复</title><type>57</type></appmsg></msg>",
+        );
+        add(&c, G, 2, 110, 109, 0, 1, "无发送者");
+        c
+    };
+    let h = history(Default::default());
+    let all = execute(&h, &names(), vec![("demo".into(), fixture())], json!({})).unwrap();
+    let mut batch = incoming_rows(&fixture(), G, "demo", &names(), 100, 1).unwrap();
+    batch.sort_by(|a, b| b.0.cmp(&a.0));
+    let items: Vec<_> = batch.into_iter().map(|(_, v)| v).collect();
+    assert_eq!(Value::Array(items), all["messages"]);
+    assert_eq!(all["messages"][0]["appmsg_type"], 57);
+    assert_eq!(all["messages"][1]["sender_username"], Value::Null);
+}
+
+#[test]
+fn absent_optional_columns_match_on_incremental_and_full_paths() {
+    let c = db();
+    c.execute_batch(&format!("CREATE TABLE {} AS SELECT 1 local_id, 4 create_time, 1 local_type, 1 real_sender_id, '记录' message_content, 0 WCDB_CT_message_content",table_name(A))).unwrap();
+    let incoming = incoming_rows(&c, A, "test", &names(), 0, 5).unwrap();
+    let mut h = history(Default::default());
+    h.scope = Scope::History {
+        chat: A.into(),
+        position: Position::default(),
+    };
+    let full = execute(&h, &names(), vec![("test".into(), c)], json!({})).unwrap();
+    let row = &incoming[0].1;
+    assert_eq!(row, &full["messages"][0]);
+    assert_eq!(row["sender_username"], A);
+    for field in ["sort_seq", "server_id"] {
+        assert_eq!(row.get(field), Some(&Value::Null));
+    }
+}
+
+#[test]
+fn index_and_full_break_ties_by_chat_before_local_id() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE name2id(username TEXT);
+        INSERT INTO name2id VALUES('wxid_a'),('wxid_b'),('project@chatroom');
+        CREATE TABLE message_fts_v4_0_content(c0 TEXT,c1 INTEGER,c2 INTEGER,c3 INTEGER,c4 INTEGER,c5 INTEGER,c6 INTEGER);
+        INSERT INTO message_fts_v4_0_content VALUES ('测试',99,3,1,3,1,100),('测试',2,3,1,2,1,100);").unwrap();
+    let (idx, _) = query_fts_conn(c, None, &names(), "测试".into(), 1, None, None).unwrap();
+    let c = db();
+    add(&c, G, 99, 100, 3, 1, 1, "测试");
+    add(&c, B, 2, 100, 3, 1, 1, "测试");
+    let mut q = query(Scope::Search { chats: vec![] });
+    q.selection.filters.terms.push("测试".into());
+    q.limit = 1;
+    let exact = execute(&q, &names(), vec![("one".into(), c)], json!({})).unwrap();
+    assert_eq!(idx[0]["username"], B);
+    for k in [
+        "local_id",
+        "timestamp",
+        "username",
+        "sort_seq",
+        "chat_type",
+        "is_group",
+        "sender_username",
+        "content",
+    ] {
+        assert_eq!(idx[0][k], exact["results"][0][k], "{k}");
+    }
+    assert_eq!(idx[0].get("message_id"), Some(&Value::Null));
+    assert_eq!(idx[0].get("server_id"), Some(&Value::Null));
+}
+
+#[test]
+fn filtered_timeline_counts_and_jsonl_page_source_agree_with_history() {
+    let mut q = all_chats();
+    q.scope = Scope::Timeline {
+        chats: vec![G.into()],
+    };
+    q.count_by_chat = true;
+    q.limit = 1;
+    let count = run_fixture(&q).unwrap();
+    assert_eq!(count["total"], 6);
+    assert_eq!(count["counts"][0]["count"], 6);
+    let mut h = history(Default::default());
+    h.selection.all = true;
+    let messages = run_fixture(&h).unwrap()["messages"].clone();
+    let mut sink = Vec::new();
+    crate::cli::export::stream_rows(h, &mut sink, "jsonl", run_fixture).unwrap();
+    let rows: Vec<Value> = String::from_utf8(sink)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(Value::Array(rows), messages);
 }

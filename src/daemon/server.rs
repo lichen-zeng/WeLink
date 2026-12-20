@@ -159,66 +159,6 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
-        History {
-            chat,
-            limit,
-            offset,
-            since,
-            until,
-            after_ts,
-            before_ts,
-            msg_type,
-            with_meta,
-            debug_source,
-        } => {
-            match query::q_history(
-                db,
-                &names_arc,
-                &chat,
-                limit,
-                offset,
-                since,
-                until,
-                after_ts,
-                before_ts,
-                msg_type,
-                with_meta,
-                debug_source,
-            )
-            .await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
-        Search {
-            keyword,
-            chats,
-            limit,
-            since,
-            until,
-            msg_type,
-            with_meta,
-            debug_source,
-        } => {
-            match query::q_search(
-                db,
-                &names_arc,
-                &keyword,
-                chats,
-                limit,
-                since,
-                until,
-                msg_type,
-                with_meta,
-                debug_source,
-            )
-            .await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
         Contacts { query, chat_type, limit } => {
             match query::q_contacts(&names_arc, query.as_deref(), &chat_type, limit) {
                 Ok(v) => Response::ok(v),
@@ -296,34 +236,6 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
                 since,
                 until,
                 user.as_deref(),
-            )
-            .await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
-        Timeline {
-            limit,
-            offset,
-            since,
-            until,
-            after_ts,
-            msg_type,
-            with_meta,
-            debug_source,
-        } => {
-            match query::q_timeline(
-                db,
-                &names_arc,
-                limit,
-                offset,
-                since,
-                until,
-                after_ts,
-                msg_type,
-                with_meta,
-                debug_source,
             )
             .await
             {

@@ -1,5 +1,5 @@
-//! Exact queries over authorized message tables. Unlike the fast session/FTS
-//! paths, scan every matching table and paginate only after filtering.
+//! All message-table queries share ordering, filtering and pagination.
+//! Fast paths only narrow the input tables or use the search index.
 use super::*;
 use crate::ipc::selection::{decode, Cursor, Matching, MessageType, Order, Position, Scan, Scope};
 mod report;
@@ -11,7 +11,40 @@ use std::collections::BTreeMap;
 // Always keep 64-bit identifiers out of the JSON number representation of
 // opaque positions. Local IDs alone collide across chats and shards.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-struct Key(i64, Option<i64>, String, i64, String);
+pub(super) struct Key(i64, Option<i64>, String, i64, String);
+
+impl Key {
+    fn message(
+        &self,
+        names: &Names,
+        ty: i64,
+        raw: &str,
+        text: Option<String>,
+        user: &str,
+        server: Option<i64>,
+    ) -> Value {
+        let Key(ts, seq, chat, id, _) = self;
+        let kind = if msg_table_re().is_match(chat) {
+            "unknown"
+        } else {
+            chat_type_of(chat, names)
+        };
+        let group = kind == "group";
+        let text = text.unwrap_or_else(|| fmt_content(*id, ty, raw, group));
+        let mut item = json!({
+            "timestamp":ts, "time":fmt_time(*ts,"%Y-%m-%d %H:%M:%S"), "local_id":id,
+            "sort_seq":seq, "server_id":server.filter(|v|*v!=0).map(|v|v.to_string()),
+            "username":chat, "chat":names.display(chat), "chat_type":kind, "is_group":group,
+            "type":fmt_type(ty), "content":text,
+            "sender_username":(!user.is_empty()).then_some(user), "sender":names.display(user)
+        });
+        attach_type_fields(&mut item, ty, raw);
+        if let Some(link) = appmsg_url_for_message(ty, raw) {
+            item["url"] = json!(link);
+        }
+        item
+    }
+}
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(serde_json::to_vec(value)?))
@@ -63,6 +96,37 @@ struct Table {
     server: bool,
 }
 impl Table {
+    fn read(conn: &Connection, name: String, user: String, kind: &'static str) -> Result<Self> {
+        ensure!(msg_table_re().is_match(&name), "无效消息表名");
+        let stmt = conn.prepare(&format!("SELECT * FROM [{name}] LIMIT 0"))?;
+        let fields = stmt.column_names();
+        Ok(Self {
+            name,
+            user,
+            kind,
+            seq: fields.iter().any(|s| s.eq_ignore_ascii_case("sort_seq")),
+            server: fields.iter().any(|s| s.eq_ignore_ascii_case("server_id")),
+        })
+    }
+    fn sender(
+        &self,
+        users: &HashMap<i64, String>,
+        real: i64,
+        fallback: impl FnOnce() -> String,
+    ) -> String {
+        if let Some(user) = users
+            .get(&real)
+            .filter(|u| self.kind != "group" || **u != self.user)
+        {
+            return user.clone();
+        }
+        if self.kind == "group" {
+            fallback()
+        } else {
+            String::new()
+        }
+    }
+
     fn columns(&self) -> String {
         format!(
             "local_id,create_time,{},{}",
@@ -126,33 +190,21 @@ fn inspect(
         {
             continue;
         }
-        let fields = conn
-            .prepare(&format!("SELECT * FROM [{t}] LIMIT 0"))?
-            .column_names()
-            .iter()
-            .map(|c| c.to_ascii_lowercase())
-            .collect::<HashSet<_>>();
-        let seq = fields.contains("sort_seq");
-        let server = fields.contains("server_id");
+        let table = Table::read(&conn, t, user, kind)?;
         if let Scope::History { position: p, .. } = &q.scope {
             ensure!(
-                seq || (p.after_sort_seq.is_none()
-                    && p.before_sort_seq.is_none()
-                    && p.around_sort_seq.is_none()),
+                table.seq
+                    || (p.after_sort_seq.is_none()
+                        && p.before_sort_seq.is_none()
+                        && p.around_sort_seq.is_none()),
                 "部分消息表缺少 sort_seq，无法按序号查询"
             );
             ensure!(
-                server || p.around_server_id.is_none(),
+                table.server || p.around_server_id.is_none(),
                 "部分消息表缺少 server_id，无法按服务器 ID 查询"
             );
         }
-        tables.push(Table {
-            name: t,
-            user,
-            kind,
-            seq,
-            server,
-        });
+        tables.push(table);
     }
     Ok(Shard {
         rel,
@@ -218,7 +270,7 @@ fn retain(map: &mut BTreeMap<Key, Value>, key: Key, value: Value, order: Order, 
     }
 }
 impl Page {
-    fn add(&mut self, key: Key, q: &Scan, make: impl FnOnce() -> Value) {
+    fn add(&mut self, key: Key, q: &Scan, make: impl FnOnce(&Key) -> Value) {
         self.total += 1;
         let order = q.order();
         if let Some(cursor) = &self.cursor {
@@ -253,7 +305,8 @@ impl Page {
         {
             return;
         }
-        retain(dest, key, make(), dir, cap);
+        let item = make(&key);
+        retain(dest, key, item, dir, cap);
     }
 }
 
@@ -282,23 +335,32 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
         add("sort_seq>?", p.after_sort_seq);
         add("sort_seq<?", p.before_sort_seq);
     }
-    // With no post-SQL filters a bounded history page needs at most K+1
-    // candidates per shard. Count separately to preserve the original total.
-    // Include timestamp ties and let Page::add compare the full cursor key.
-    let bounded = matches!(q.scope, Scope::History { .. })
+    // With no post-SQL filters a bounded page needs at most K+1
+    // candidates per table. Count separately to preserve the original total.
+    // Retain the boundary second for full cursor comparisons. The SQL order
+    // within each table matches Key, even where the sequence column is absent.
+    let bounded = matches!(q.scope, Scope::History { .. } | Scope::Timeline { .. })
+        && !q.count_by_chat
         && page.anchor.is_none()
         && !q.selection.all
         && q.selection.filters == Default::default();
     let start = page.available;
     let mut ordering = String::new();
     let total = if bounded {
-        let mut count = format!("SELECT count(*) FROM [{}]", t.name);
-        if !args.is_empty() {
-            count.push_str(&format!(" WHERE {}", terms.join(" AND ")));
-        }
-        let n: usize = shard
-            .conn
-            .query_row(&count, rusqlite::params_from_iter(&args), |r| r.get(0))?;
+        let total = if matches!(q.scope, Scope::Timeline { .. }) && q.simple() {
+            // The recent window never claims a global total.
+            None
+        } else {
+            let mut count = format!("SELECT count(*) FROM [{}]", t.name);
+            if !args.is_empty() {
+                count.push_str(&format!(" WHERE {}", terms.join(" AND ")));
+            }
+            let n: usize =
+                shard
+                    .conn
+                    .query_row(&count, rusqlite::params_from_iter(&args), |r| r.get(0))?;
+            Some(page.total + n)
+        };
         let asc = q.order() == Order::Asc;
         if let Some(c) = &page.cursor {
             terms.push(if asc {
@@ -315,10 +377,18 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
             String::new()
         };
         ordering = format!("ORDER BY create_time {dir},{seq}local_id {dir}");
-        Some(page.total + n)
+        total
     } else {
         None
     };
+    if bounded && page.cursor.is_none() {
+        ordering.push_str(&format!(
+            " LIMIT {}",
+            (q.offset + q.limit)
+                .saturating_add(1)
+                .min(i64::MAX as usize)
+        ));
+    }
     let sql = format!(
         "SELECT {},local_type,real_sender_id,message_content,WCDB_CT_message_content FROM [{}] WHERE {} {ordering}",
         t.columns(), t.name, terms.join(" AND ")
@@ -347,18 +417,9 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
                 row.get::<_, i64>(7).unwrap_or_default(),
             )
         });
-        let user = shard
-            .users
-            .get(&real)
-            .filter(|u| !group || **u != t.user)
-            .cloned()
-            .unwrap_or_else(|| {
-                if group {
-                    sender_username(real, &raw, true, &t.user, &shard.users)
-                } else {
-                    String::new()
-                }
-            });
+        let user = t.sender(&shard.users, real, || {
+            sender_username(real, &raw, true, &t.user, &shard.users)
+        });
         if (!s.sender.is_empty() && !s.sender.contains(&user))
             || !s.privacy.allows_sender(&t.user, &user)
         {
@@ -413,21 +474,17 @@ fn scan_table(shard: &Shard, t: &Table, q: &Scan, page: &mut Page, names: &Names
             continue;
         }
         let key = t.key(row, &shard.rel)?;
-        let server = row.get::<_, Option<i64>>(3)?.map(|v| v.to_string());
-        let Key(ts, seq, _, id, _) = key;
-        page.add(key, q, || {
-            let text = text.unwrap_or_else(|| fmt_content(id, ty, &raw, group));
-            let mut item = json!({"timestamp":ts,"time":fmt_time(ts,"%Y-%m-%d %H:%M:%S"),"local_id":id,
-                "sort_seq":seq,"server_id":server,"username":t.user,"chat":names.display(&t.user),
-                "chat_type":t.kind,"is_group":group,"type":fmt_type(ty),"content":text,
-                "sender_username":user,"sender":names.display(&user)});
-            attach_type_fields(&mut item, ty, &raw);
-            if !sources.is_empty() {item["matched_in"]=json!(sources);}
-            if s.privacy!=Default::default() {
-                if let Some(obj)=item.as_object_mut(){obj.remove("quote");obj.remove("forward");}
+        let server = row.get::<_, Option<i64>>(3)?;
+        page.add(key, q, |k| {
+            let mut item = k.message(names, ty, &raw, text, &user, server);
+            if !sources.is_empty() {
+                item["matched_in"] = json!(sources);
             }
-            if let Some(link) = appmsg_url_for_message(ty, &raw) {
-                item["url"] = json!(link);
+            if s.privacy != Default::default() {
+                if let Some(obj) = item.as_object_mut() {
+                    obj.remove("quote");
+                    obj.remove("forward");
+                }
             }
             item
         });
@@ -471,13 +528,16 @@ fn execute(
     names: &Names,
     connections: Vec<(String, Connection)>,
     mut meta: Value,
+    recent: Option<&[String]>,
 ) -> Result<Value> {
     q.validate()?;
+    let cap = session_cap(q.limit);
+    let capped = recent.is_some_and(|ids| ids.len() > cap);
+    let recent = recent.map(|ids| &ids[..ids.len().min(cap)]);
     let requested: &[String] = match &q.scope {
+        Scope::Timeline { chats } => recent.unwrap_or(chats),
         Scope::History { chat, .. } => std::slice::from_ref(chat),
-        Scope::Search { chats, .. } | Scope::Timeline { chats } | Scope::Stats { chats, .. } => {
-            chats
-        }
+        Scope::Search { chats, .. } | Scope::Stats { chats, .. } => chats,
     };
     // An account might be recorded in only one shard. Resolve it once across
     // every shard so the same chat never splits into two keys on a later page.
@@ -492,8 +552,9 @@ fn execute(
     }
     let known = resolved.values().collect::<HashSet<_>>();
     let mut subjects = HashMap::new();
+    let mut unverified = Vec::new();
     for input in requested {
-        let id = if known.contains(input) {
+        let id = if recent.is_some() || known.contains(input) {
             input.clone()
         } else {
             scoped_name(input, names, &q.selection.filters.chat_type)?
@@ -509,10 +570,31 @@ fn execute(
                 "所选会话已排除"
             );
         }
+        if recent.is_none() && !names.map.contains_key(&id) && !known.contains(&id) {
+            unverified.push(table_name(&id));
+        }
         subjects.insert(table_name(&id), id);
+    }
+    for table in unverified {
+        let mut exists = false;
+        for (_, conn, _) in &databases {
+            if conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+                [&table],
+                |r| r.get::<_, bool>(0),
+            )? {
+                exists = true;
+                break;
+            }
+        }
+        ensure!(exists, "未找到该会话 ID，请用 welink contacts -q 确认");
     }
     for group in q.selection.filters.privacy.exclude_members.keys() {
         resolved.insert(format!("{:x}", md5::compute(group)), group.clone());
+    }
+    if recent.is_some() && subjects.is_empty() {
+        // The empty session window must never expand into a global query.
+        databases.clear();
     }
     let shards = databases
         .into_iter()
@@ -556,13 +638,27 @@ fn execute(
             page.hits += 1;
         }
     }
-    meta["partial"] = json!(meta["status"] == "possibly_stale_unknown_shards");
+    meta["partial"] = json!(meta["partial"] == true || capped);
+    if let Some(ids) = recent {
+        meta["session_cap"] = json!(cap);
+        meta["sessions_considered"] = json!(ids.len());
+        meta["sessions_queried"] = json!(subjects.len());
+        meta["session_cap_reached"] = json!(capped);
+    }
     meta["source"] = json!("message_tables");
-    meta["scope"] = json!("all_known_message_shards");
+    meta["scope"] = json!(if recent.is_some() {
+        "recent_sessions"
+    } else if q.simple() && matches!(q.scope, Scope::History { .. }) {
+        "chat"
+    } else {
+        "all_known_message_shards"
+    });
     meta["sessions_scanned"] = json!(seen.len());
     meta["unidentified_tables"] = json!(unidentified);
     meta["shards_hit"] = json!(page.hits);
-    meta["shards_scanned"] = json!(shards.len());
+    if meta.get("shards_scanned").is_none() {
+        meta["shards_scanned"] = json!(shards.len());
+    }
     meta["since"] = json!(q.since);
     meta["until"] = json!(q.until);
     let mut out = json!({"meta":meta,"total":page.total});
@@ -619,7 +715,7 @@ fn execute(
         page_rows.reverse();
     }
     let more = page.anchor.is_none() && page.available > page_rows.len();
-    if more {
+    if more && recent.is_none() {
         if let Some((last, _)) = page_rows.last() {
             out["next_cursor"] = json!(encode(&Cursor {
                 order,
@@ -639,7 +735,11 @@ fn execute(
         result.push(row);
     }
     out["count"] = json!(result.len());
-    out["has_more"] = json!(more);
+    if recent.is_none() {
+        out["has_more"] = json!(more);
+    } else {
+        out.as_object_mut().unwrap().remove("total");
+    }
     out[if matches!(q.scope, Scope::Search { .. }) {
         "results"
     } else {
@@ -648,18 +748,71 @@ fn execute(
     Ok(out)
 }
 
-pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
-    q.validate()?;
+// Read one extra session so reaching the cap is distinguishable from truncation.
+fn session_cap(limit: usize) -> usize {
+    limit.saturating_mul(2).clamp(8, 48)
+}
+
+fn recent_ids(data: &Value) -> Result<Vec<String>> {
+    data["sessions"]
+        .as_array()
+        .context("缺少会话列表")?
+        .iter()
+        .map(|s| {
+            s["username"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .context("会话缺少 ID")
+        })
+        .collect()
+}
+
+async fn run_tables(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
+    ensure!(!names.msg_db_keys.is_empty(), "没有可查询的消息分片");
+    let mut recent = None;
+    let mut routed = None;
+    if q.simple() {
+        match &q.scope {
+            Scope::History { chat, .. } => {
+                // Keep history's shard routing and freshness diagnostics, but
+                // select rows with exactly the same code as a full query.
+                if let Ok(id) = name(chat, &names) {
+                    if names.map.contains_key(&id) {
+                        let (shards, scanned) =
+                            find_msg_shards(db, &names, &id, q.since, q.until).await?;
+                        let stamp = session_last_timestamp(db, &id).await;
+                        routed = Some((shards, scanned, stamp));
+                    }
+                }
+            }
+            Scope::Timeline { .. } => {
+                let sessions =
+                    q_sessions(db, &names, session_cap(q.limit) + 1, false, false).await?;
+                recent = Some(recent_ids(&sessions)?);
+            }
+            _ => {}
+        }
+    }
     let mut connections = Vec::new();
     let mut modes = HashMap::new();
     let mut paths = HashMap::new();
-    ensure!(!names.msg_db_keys.is_empty(), "没有可查询的消息分片");
+    let selected = routed
+        .as_ref()
+        .map(|(shards, _, _)| shards.iter().map(|s| &s.rel_key).collect::<HashSet<_>>());
     for rel in &names.msg_db_keys {
+        if selected.as_ref().is_some_and(|keys| !keys.contains(rel))
+            || recent.as_ref().is_some_and(Vec::is_empty)
+        {
+            continue;
+        }
         let (conn, mode) = db
             .open_query_conn(rel)
             .await?
-            .context("无法打开已知消息分片，已停止完整扫描")?;
-        modes.insert(rel.clone(), mode.as_str().to_owned());
+            .context("无法打开已知消息分片，已停止查询")?;
+        if q.with_meta || q.debug_source {
+            modes.insert(rel.clone(), mode.as_str().to_owned());
+        }
         if q.debug_source {
             paths.insert(
                 rel.clone(),
@@ -668,24 +821,57 @@ pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
         }
         connections.push((rel.clone(), conn));
     }
-    let meta = meta_for_global_query(
-        connections.len(),
-        0,
-        current_unknown_shards(db, &names),
-        q.since.is_some()
-            || q.until.is_some()
-            || (!q.selection.all && !q.count_by_chat && !matches!(q.scope, Scope::Stats { .. })),
-        q.with_meta,
-        q.debug_source,
-        Some(modes),
-        Some(paths),
-    );
-    let fields = q.selection.fields.clone();
-    let shared = names.clone();
-    let mut out = tokio::task::spawn_blocking(move || {
-        execute(&q, &shared, connections, serde_json::to_value(meta)?)
+    let unknown = current_unknown_shards(db, &names);
+    let windowed = q.since.is_some() || q.until.is_some();
+    let meta = if let Some((shards, scanned, stamp)) = routed {
+        meta_for_shards(
+            scanned,
+            &shards,
+            0,
+            unknown,
+            stamp,
+            windowed,
+            q.with_meta,
+            q.debug_source,
+        )
+    } else {
+        meta_for_global_query(
+            connections.len(),
+            0,
+            unknown,
+            windowed
+                || (!q.selection.all
+                    && !q.count_by_chat
+                    && !matches!(q.scope, Scope::Stats { .. })),
+            q.with_meta,
+            q.debug_source,
+            Some(modes),
+            Some(paths),
+        )
+    };
+    tokio::task::spawn_blocking(move || {
+        execute(
+            &q,
+            &names,
+            connections,
+            result_meta(meta)?,
+            recent.as_deref(),
+        )
     })
-    .await??;
+    .await?
+}
+
+pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
+    q.validate()?;
+    let index = match &q.scope {
+        Scope::Search { chats } if q.simple() => indexed_search(db, &names, &q, chats).await?,
+        _ => None,
+    };
+    let fields = q.selection.fields.clone();
+    let mut out = match index {
+        Some(data) => data,
+        None => run_tables(db, names.clone(), q).await?,
+    };
     if out["chat_type"] == "group" && out.get("top_senders").is_some() {
         let group = out["username"].as_str().unwrap_or_default();
         let nicks = load_group_nicknames(db, group).await.unwrap_or_default();
@@ -707,20 +893,22 @@ pub async fn run(db: &DbCache, names: Arc<Names>, q: Scan) -> Result<Value> {
 }
 
 fn project(out: &mut Value, fields: &[String]) {
-    if !fields.is_empty() {
-        for key in ["messages", "results"] {
-            if let Some(rows) = out.get_mut(key).and_then(Value::as_array_mut) {
-                for row in rows {
-                    if let Some(obj) = row.as_object_mut() {
-                        obj.retain(|k, _| fields.contains(k));
-                    }
+    if fields.is_empty() {
+        return;
+    }
+    for key in ["messages", "results"] {
+        if let Some(rows) = out.get_mut(key).and_then(Value::as_array_mut) {
+            for obj in rows.iter_mut().filter_map(Value::as_object_mut) {
+                obj.retain(|k, _| fields.contains(k));
+                for field in fields {
+                    obj.entry(field).or_insert(Value::Null);
                 }
             }
         }
     }
 }
 
-async fn fill_group_senders(db: &DbCache, names: &Names, items: &mut [Value]) {
+pub(super) async fn fill_group_senders(db: &DbCache, names: &Names, items: &mut [Value]) {
     let groups = items
         .iter()
         .filter(|v| v["is_group"] == true)
@@ -767,46 +955,57 @@ pub(super) fn pending_sessions(
 
 // A seconds-only checkpoint is safe for existing rows only if no batch
 // boundary splits a second. Read one additional timestamp to detect backlog.
-type Incoming = (i64, i64, i64, i64, Vec<u8>, i64);
 pub(super) fn incoming_rows(
     conn: &Connection,
-    table: &str,
+    chat: &str,
+    rel: &str,
+    names: &Names,
     since: i64,
     limit: usize,
-) -> Result<Vec<Incoming>> {
+) -> Result<Vec<(Key, Value)>> {
     ensure!(limit > 0, "limit 必须为正");
-    ensure!(msg_table_re().is_match(table), "无效消息表名");
+    let table = Table::read(
+        conn,
+        table_name(chat),
+        chat.into(),
+        chat_type_of(chat, names),
+    )?;
+    let users = load_id2u(conn);
     let sql = format!(
-        "SELECT local_id, local_type, create_time, real_sender_id,
-        message_content, WCDB_CT_message_content FROM [{table}]
-        WHERE create_time > ? ORDER BY create_time ASC, local_id ASC"
+        "SELECT {},local_type,real_sender_id,message_content,WCDB_CT_message_content
+        FROM [{}] WHERE create_time > ? ORDER BY create_time ASC, local_id ASC",
+        table.columns(),
+        table.name
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query([since])?;
-    let mut output: Vec<Incoming> = Vec::new();
+    let mut out: Vec<(Key, Value)> = Vec::new();
     while let Some(row) = rows.next()? {
-        let ts: i64 = row.get(2)?;
-        output.push((
-            row.get(0)?,
-            row.get(1)?,
-            ts,
-            row.get::<_, Option<i64>>(3)?.unwrap_or_default(),
-            get_content_bytes(row, 4),
-            row.get(5).unwrap_or_default(),
-        ));
-        // Retain one lookahead to distinguish a full batch from a complete one.
-        if output.len() > limit && output[limit - 1].2 != ts {
+        let key = table.key(row, rel)?;
+        let ts = key.0;
+        let real = row.get::<_, Option<i64>>(5)?.unwrap_or_default();
+        let raw = decompress_message(&get_content_bytes(row, 6), row.get(7).unwrap_or_default());
+        let user = table.sender(&users, real, || {
+            sender_username(real, &raw, true, chat, &users)
+        });
+        let mut item = key.message(names, row.get(4)?, &raw, None, &user, row.get(3)?);
+        item["message_id"] = json!(encode(&key)?);
+        out.push((key, item));
+        if out.len() > limit && out[limit - 1].1["timestamp"] != ts {
             break;
         }
     }
-    Ok(output)
+    Ok(out)
 }
+
 pub(super) fn finish_batch(
     rows: &mut Vec<Value>,
     limit: usize,
     progress: &mut HashMap<String, i64>,
 ) -> bool {
-    rows.sort_by_key(|m| m["timestamp"].as_i64().unwrap());
+    debug_assert!(rows
+        .windows(2)
+        .all(|w| w[0]["timestamp"].as_i64() <= w[1]["timestamp"].as_i64()));
     let mut end = limit.min(rows.len());
     while end > 0 && end < rows.len() && rows[end]["timestamp"] == rows[end - 1]["timestamp"] {
         end += 1;

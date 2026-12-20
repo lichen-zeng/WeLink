@@ -53,6 +53,9 @@ pub fn warning_lines(data: &serde_json::Value) -> Vec<String> {
         _ => return lines,
     };
 
+    if meta["session_cap_reached"] == true {
+        lines.push("时间线仅覆盖近期会话，使用 --full 核对所有已知消息分片。".into());
+    }
     if meta["scan_limit_reached"] == true {
         lines.push("达到本地扫描上限，结果可能不完整。".into());
     }

@@ -1,8 +1,8 @@
-# WeLink v0.2.1-dev.3 查询、统计与导出
+# WeLink v0.2.1-dev.4 查询、统计与导出
 
-适用于已配置的本地明文消息查询环境。以下会话、账号和消息均为虚构示例。CLI 和后台服务应使用同一版本。完整查询使用独立的 `scan` 请求，旧后台无法识别时会报错。
+适用于已配置的本地明文消息查询环境。以下会话、账号和消息均为虚构示例。CLI 和后台服务应使用同一版本。历史、时间线、搜索、统计和导出共用 `scan` 请求。
 
-## dev.3 的查询约定
+## dev.4 的查询约定
 
 切换版本后先执行 `welink daemon stop`，再从第一页发起查询。新命令不保留旧别名。运行 `welink sessions` 列出近期会话，用 `welink contacts -q "项目" --chat-type group --json` 查找群聊 ID。显示名、昵称或备注无法唯一定位时，请使用结果中的 `username`。
 
@@ -18,7 +18,19 @@ welink export "项目小组" --all -f jsonl --fields timestamp,sender_username,c
 - `--fields` 只选取消息字段，保留查询结果外层的分页与范围信息。可用于历史、搜索、时间线以及 JSON、JSONL、YAML 导出，不能配合 `--count-by-chat`。需要定位上下文时请保留 `message_id`。
 - 文件可包含 `file.name`、`extension` 和 `size_bytes`。引用可包含 `quote.sender`、`server_id` 和 `content`。缺失信息可能为空。合并转发的 `forward.items` 保留首层最多 10 条，`parsed_count` 表示解析出的条数，`truncated` 表示摘要是否截断。
 - 在 `stats --with-meta` 的结果中，若命中了应用消息，可用 `by_appmsg_type` 查看子类型分布。`by_type` 仍按主类型计数。
-- 快速搜索指定会话时比较 `meta.sessions_requested` 和 `meta.sessions_covered`。近期时间线可查看 `meta.sessions_failed`。若范围不完整，请用 `--full` 复查普通消息。朋友圈使用 `moments feed`、`moments search` 和 `moments notifications`。前两者解析最多 5 万条候选记录，达到上限且仍有候选时标记 `meta.partial` 和 `meta.scan_limit_reached`，省略总数。
+- 快速搜索指定会话时比较 `meta.sessions_requested` 和 `meta.sessions_covered`。近期时间线可查看 `meta.session_cap_reached`。若范围不完整，请用 `--full` 复查普通消息。朋友圈使用 `moments feed`、`moments search` 和 `moments notifications`。前两者解析最多 5 万条候选记录，达到上限且仍有候选时标记 `meta.partial` 和 `meta.scan_limit_reached`，省略总数。
+
+### 如何判断结果是否完整
+
+| 查询情况 | 如何处理 |
+|---|---|
+| 成功，`count` 为 0 | 结果数组为空。先核对查询范围、筛选条件和 `meta.partial` |
+| 成功，`meta.partial` 为真 | 结果可能不完整。检查会话窗口、索引覆盖、未覆盖分片或数据延迟的提示 |
+| 非零退出 | 先处理会话歧义、参数错误、无效锚点或读取失败。不要把失败解释为空结果 |
+
+`meta.partial` 表示已发现的覆盖问题。即使它为假，查询范围仍受数据源和筛选条件限制。索引搜索匹配索引文本，完整搜索匹配原始内容和显示文本，命中集合可能不同。
+
+`history`、`timeline`、`search`、`new-messages` 和 `watch --jsonl` 中，来自同一条普通消息记录的 `message_id` 一致。索引结果无法确定消息分片，`message_id`、`server_id` 均为 `null`。缺失的 `sort_seq` 或发送者 ID 也返回 `null`。选择 `--fields` 不改变查询来源、排序、总数或游标，指定但不可用的字段返回 `null`。
 
 ## dev.2 的取舍
 
@@ -82,13 +94,20 @@ welink timeline --full --since 2026-01-01 --until 2026-01-31 --order asc --limit
 
 `history`、`search`、`timeline` 和 `export` 支持 `--full`、`--order asc|desc`、`--offset`、`--cursor`、`--all`、`--sender`、`--from-me`、`--chat-type` 和排除规则。发送者使用准确账号 ID，可重复指定。`--from-me` 需要预先将自己的账号 ID 设为环境变量 `WELINK_SELF_ID`，不会根据昵称猜测。会话类型可用逗号组合 `private`、`group`、`official` 和 `folded`。搜索和时间线可用 `--count-by-chat`，此时 `counts` 给出各会话命中数，`count` 是命中会话数，`total` 是命中消息数，不返回消息正文。
 
-完整查询先筛选，再按时间戳、排序序号、会话 ID、本地 ID、分片排序。默认从最新向前，锚点上下文和 `--after-sort-seq` 默认升序。`--after-sort-seq` 和 `--before-sort-seq` 都不包含边界。`history` 的 `--older-than` 和 `--newer-than` 分别取严格早于、晚于给定秒的记录。`timeline` 可用 `--older-than`。同一秒有多条消息时请使用游标翻页。
+普通消息查询按时间戳、排序序号、会话 ID、本地 ID、分片排序。索引没有分片位置，按前四项排序。默认从最新向前，锚点上下文和 `--after-sort-seq` 默认升序。`--after-sort-seq` 和 `--before-sort-seq` 都不包含边界。`history` 的 `--older-than` 和 `--newer-than` 分别取严格早于、晚于给定秒的记录。`timeline` 可用 `--older-than`。同一秒有多条消息时请使用游标翻页。
 
 连续翻页从第一页起使用 `--full`。用 `has_more` 判断是否继续，用 `next_cursor` 替换上一页的游标，保持命令、筛选参数及其顺序、排序方向一致。允许修改页大小。`count` 为当前页条数，`total` 包含之前页面。游标与偏移量互斥。`--all` 不能与显式页大小、偏移量或游标合用。游标和消息 ID 是本地位置编码，可能包含账号和分片标识，应与原数据同等保管。
 
 ## 时间线覆盖范围
 
-普通 `timeline` 仍使用近期会话窗口，`meta.scope` 为 `recent_sessions`，同时提供候选上限、单会话上限、实际查询会话数和失败数。查历史区间或不活跃会话时请用 `--full`，或用可重复的 `--in` 指定会话。
+普通 `timeline` 的 `meta.scope` 为 `recent_sessions`。候选会话数上限为请求条数的两倍，最少 8 个，最多 48 个。单个会话可填满整页。只有发现额外候选会话时才设置 `meta.session_cap_reached=true` 并提示结果受限。近期窗口不返回全局总数和游标。
+
+连续翻页时，从第一页开始使用 `timeline --full`。显式 `--offset`（含 0）、`--in` 或指定排序等条件会启用完整查询。每次都保持相同的起止时间和筛选条件。下面两次查询在固定数据集上依次返回两页，单一会话足够活跃时也能填满两页。
+
+```sh
+welink timeline --offset 0 -n 50 --json
+welink timeline --offset 50 -n 50 --json
+```
 
 完整查询检查所有已知普通消息分片，按消息表匹配，搜索同时检查解压后的原始内容及格式化文本。新增筛选、排序、定位或聚合选项也会启用这条路径。它可能比索引查询慢。请查看 `meta.shards_scanned`、`shards_hit`、`sessions_scanned`、`unknown_shards` 和 `unidentified_tables`。未知分片、独立的公众号推送库、朋友圈和媒体文件不在覆盖范围内。无法解析的会话用表名标识，类型为 `unknown`。无法打开已知分片时完整查询会报错。
 
@@ -131,4 +150,4 @@ welink watch --jsonl --interval-ms 1500
 
 ## 验证范围
 
-开发分支的独立工作流在 macOS、Windows 和 Linux 上执行编译和选定的合成数据测试。测试覆盖内存 SQLite、模拟全文索引、跨分片游标、同秒锚点、过滤、压缩消息、自动分页、文件写入失败和 JSONL 事件。没有连接真实客户端或真实账号。
+开发分支的独立工作流在 macOS、Windows 和 Linux 上执行编译和选定的合成数据测试。测试覆盖内存 SQLite、模拟全文索引、单会话连续分页、跨分片同秒排序、字段选择、消息定位、空结果与失败、覆盖范围提示、增量和历史 ID 一致性、过滤、压缩消息、导出失败保护和 JSONL 事件。没有连接真实客户端或真实账号。

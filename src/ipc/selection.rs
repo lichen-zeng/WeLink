@@ -262,6 +262,33 @@ pub struct Scan {
 }
 
 impl Scan {
+    // Projection is deliberately excluded. Changes to the row shape must not
+    // affect the selected source, order or set of matching messages.
+    pub fn simple(&self) -> bool {
+        let s = &self.selection;
+        let f = &s.filters;
+        let scope_ok = match &self.scope {
+            Scope::History { position, .. } => *position == Position::default(),
+            Scope::Timeline { chats } => chats.is_empty(),
+            Scope::Search { .. } => f.terms.len() == 1,
+            Scope::Stats { .. } => false,
+        };
+        scope_ok
+            && !self.count_by_chat
+            && self.offset == 0
+            && !s.full
+            && !s.all
+            && s.order.is_none()
+            && s.cursor.is_none()
+            && s.as_of.is_none()
+            && (matches!(self.scope, Scope::Search { .. }) || f.terms.is_empty())
+            && *f
+                == Filters {
+                    terms: f.terms.clone(),
+                    ..Default::default()
+                }
+    }
+
     pub fn validate(&self) -> Result<()> {
         let s = &self.selection;
         ensure!(
