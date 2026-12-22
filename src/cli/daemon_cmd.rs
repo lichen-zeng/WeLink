@@ -12,7 +12,8 @@ pub fn cmd_daemon(cmd: DaemonCommands) -> Result<()> {
 }
 
 fn cmd_status() -> Result<()> {
-    if transport::is_alive() {
+    let probe = super::ipc_client::probe();
+    if probe.running()? {
         let pid_path = config::pid_path();
         let pid = std::fs::read_to_string(&pid_path)
             .map(|s| {
@@ -25,13 +26,13 @@ fn cmd_status() -> Result<()> {
             .unwrap_or_else(|_| "?".into());
         println!("welink-daemon 运行中 (PID {})", pid);
     } else {
-        println!("welink-daemon 未运行");
+        println!("{probe}");
     }
     Ok(())
 }
 
 fn cmd_stop() -> Result<()> {
-    if !transport::is_alive() {
+    if !transport::is_alive()? {
         println!("daemon 未运行");
         return Ok(());
     }

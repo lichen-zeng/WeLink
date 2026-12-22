@@ -14,7 +14,7 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     if key_hex.len() != 64 || !key_hex.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("SQLCipher key 必须是 64 位 hex，实际 len={}", key_hex.len());
     }
-    if !path.exists() {
+    if !path.try_exists()? {
         bail!("数据库不存在: {}", path.display());
     }
 
@@ -27,22 +27,39 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     // Prefer raw key only (matches our page-AES keys). Fall back to key||salt
     // for SQLCipher builds that expect the salt-suffixed form.
     let key_only = format!("x'{}'", key_hex.to_lowercase());
-    if try_apply_key(&conn, &key_only).is_ok() {
-        let _ = conn.execute_batch("PRAGMA query_only = ON");
-        return Ok(conn);
+    match try_apply_key(&conn, &key_only) {
+        Ok(()) => {
+            conn.execute_batch("PRAGMA query_only = ON")?;
+            return Ok(conn);
+        }
+        // 只有 NOTADB 才尝试另一种现有密钥格式。保留锁冲突、权限、WAL 等真实错误。
+        Err(e) if is_not_database(&e) => {}
+        Err(e) => return Err(e).context("读取数据库失败，请检查文件权限及 WAL/SHM 可用性"),
     }
 
     let salt_hex = read_salt_hex(path).unwrap_or_default();
     if salt_hex.len() == 32 {
         let key_salt = format!("x'{}{}'", key_hex.to_lowercase(), salt_hex);
-        try_apply_key(&conn, &key_salt)
-            .with_context(|| format!("SQLCipher 密钥不匹配: {}", path.display()))?;
+        if let Err(e) = try_apply_key(&conn, &key_salt) {
+            return if is_not_database(&e) {
+                Err(e).context("SQLCipher 密钥不匹配或数据库格式异常")
+            } else {
+                Err(e).context("读取数据库失败，请检查文件权限及 WAL/SHM 可用性")
+            };
+        }
     } else {
         bail!("SQLCipher 密钥不匹配: {}", path.display());
     }
 
-    let _ = conn.execute_batch("PRAGMA query_only = ON");
+    conn.execute_batch("PRAGMA query_only = ON")?;
     Ok(conn)
+}
+
+fn is_not_database(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(|e| e.sqlite_error_code())
+        == Some(rusqlite::ErrorCode::NotADatabase)
 }
 
 fn try_apply_key(conn: &Connection, keyspec: &str) -> Result<()> {
@@ -60,8 +77,10 @@ fn try_apply_key(conn: &Connection, keyspec: &str) -> Result<()> {
         bail!("sqlite3_key rc={}", rc);
     }
     // Probe: wrong key → SQLITE_NOTADB / error on first read
-    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
-        .context("incorrect key or not SQLCipher DB")?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .context("读取 sqlite_master 失败")?;
     Ok(())
 }
 

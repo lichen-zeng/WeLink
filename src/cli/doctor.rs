@@ -282,27 +282,20 @@ fn run_checks() -> Vec<Check> {
 
     // daemon 存活检测：通过 IPC ping 而非 socket 文件存在性。
     // Windows 下 daemon 用 named pipe（无 sock 文件），Unix 下 socket 残留也能正确识别。
-    let daemon_alive = super::transport::is_alive();
+    let probe = super::ipc_client::probe();
+    let (ok, detail) = if probe.allows_direct() {
+        match super::capabilities::verify(&mut json!({})) {
+            Ok(()) => (true, format!("direct 可用，{probe}")),
+            Err(stage) => (false, format!("{probe}，direct 探测失败（{stage}）")),
+        }
+    } else {
+        (probe.connection_state == super::ipc_client::State::Running, probe.to_string())
+    };
     out.push(Check {
-        name: "daemon 状态".into(),
-        ok: daemon_alive,
-        detail: if daemon_alive {
-            #[cfg(unix)]
-            {
-                format!("运行中（{}）", config::sock_path().display())
-            }
-            #[cfg(windows)]
-            {
-                "运行中（\\\\.\\pipe\\welink-daemon）".to_string()
-            }
-            #[cfg(not(any(unix, windows)))]
-            {
-                "运行中".to_string()
-            }
-        } else {
-            "未运行（任意 welink 查询会自动启动）".into()
-        },
-        fix: Some("运行任意 welink 查询（如 welink sessions）自动拉起 daemon".into()),
+        name: "查询后端".into(),
+        ok,
+        detail,
+        fix: Some("运行 welink capabilities --json 检查 direct 可用性".into()),
     });
 
     out

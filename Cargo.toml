@@ -1,6 +1,6 @@
 [package]
 name = "welink"
-version = "0.2.1"
+version = "0.2.2-dev.1"
 edition = "2021"
 description = "WeLink — WeChat 4.x (macOS/Linux) local data CLI — decrypt SQLCipher DBs, query chat history, watch new messages"
 license = "Apache-2.0"
@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 # CLI
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 
 # 异步
 tokio = { version = "1", features = ["full"] }
@@ -79,6 +79,9 @@ windows = { version = "0.58", features = [
     "Win32_System_Com",
     "Win32_UI_Shell",
 ] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [profile.release]
 opt-level = 3

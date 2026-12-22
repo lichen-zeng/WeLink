@@ -75,6 +75,8 @@ pub struct CacheResolve {
 /// - `key_epoch`：`replace_keys` 递增；Path2/3 安装前若 epoch 变了则丢弃产物（防旧 key 写回）
 /// - Online open（`open_query_conn` 首选）不持 per-key 锁
 pub struct DbCache {
+    // direct 不创建目录，不加载或更新持久化状态。
+    direct: bool,
     db_dir: PathBuf,
     cache_dir: PathBuf,
     mtime_file: PathBuf,
@@ -103,7 +105,30 @@ impl DbCache {
     ) -> Result<Self> {
         tokio::fs::create_dir_all(&cache_dir).await?;
 
-        let cache = DbCache {
+        let cache = Self::build(db_dir, all_keys, cache_dir, mtime_file, false);
+        cache.load_persistent().await;
+        Ok(cache)
+    }
+
+    pub(crate) fn direct(db_dir: PathBuf, all_keys: HashMap<String, String>) -> Self {
+        Self::build(
+            db_dir, all_keys, config::cache_dir(), config::mtime_file(), true,
+        )
+    }
+
+    pub(super) fn is_direct(&self) -> bool {
+        self.direct
+    }
+
+    fn build(
+        db_dir: PathBuf,
+        all_keys: HashMap<String, String>,
+        cache_dir: PathBuf,
+        mtime_file: PathBuf,
+        direct: bool,
+    ) -> Self {
+        Self {
+            direct,
             db_dir,
             cache_dir,
             mtime_file,
@@ -112,10 +137,7 @@ impl DbCache {
             inner: Arc::new(Mutex::new(HashMap::new())),
             rel_key_locks: Mutex::new(HashMap::new()),
             save_lock: Mutex::new(()),
-        };
-
-        cache.load_persistent().await;
-        Ok(cache)
+        }
     }
 
     fn current_key_epoch(&self) -> u64 {
@@ -217,6 +239,9 @@ impl DbCache {
         // 2) then publish epoch — invalidates in-flight snapshots of old generation
         self.key_epoch.fetch_add(1, Ordering::Release);
 
+        if self.direct {
+            return;
+        }
         let mut stale_paths: Vec<PathBuf> = {
             let mut inner = self.inner.lock().await;
             let paths = inner.values().map(|e| e.decrypted_path.clone()).collect();
@@ -303,6 +328,18 @@ impl DbCache {
         }))
     }
 
+    /// 联系人、会话等辅助库。daemon 复用预热缓存，direct 仅打开加密源。
+    pub(super) async fn open_aux_conn(&self, rel_key: &str) -> Result<Option<Connection>> {
+        if self.direct {
+            return Ok(self.open_query_conn(rel_key).await?.map(|(conn, _)| conn));
+        }
+        let Some(path) = self.get(rel_key).await? else {
+            return Ok(None);
+        };
+        let conn = tokio::task::spawn_blocking(move || Connection::open(path)).await??;
+        Ok(Some(conn))
+    }
+
     /// 查询用连接：优先 SQLCipher 在线打开加密源，失败再退回解密缓存。
     ///
     /// 大库（message_0/1）上 online 路径避免 10s+ 全量解密。
@@ -311,7 +348,7 @@ impl DbCache {
             return Ok(None);
         };
         let src = self.source_path(rel_key);
-        if !src.exists() {
+        if !src.try_exists().with_context(|| format!("无法访问 {rel_key}"))? {
             return Ok(None);
         }
 
@@ -320,6 +357,12 @@ impl DbCache {
         let online = tokio::task::spawn_blocking(move || sqlcipher::open_encrypted_readonly(&src2, &key2))
             .await
             .context("online open task join failed")?;
+
+        if self.direct {
+            let conn = online.with_context(|| format!("只读打开 {rel_key} 失败"))?;
+            conn.execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
+            return Ok(Some((conn, CacheMode::Online)));
+        }
 
         match online {
             Ok(conn) => {
@@ -455,6 +498,7 @@ impl DbCache {
     }
 
     pub async fn get_with_mode(&self, rel_key: &str) -> Result<Option<CacheResolve>> {
+        anyhow::ensure!(!self.direct, "direct 禁止写入或回退到持久化缓存");
         let Some((epoch_start, enc_key_hex)) = self.snapshot_key_for_decrypt(rel_key) else {
             return Ok(None);
         };

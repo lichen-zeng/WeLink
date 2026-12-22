@@ -668,8 +668,13 @@ fn binary_version(path: &Path) -> Result<Version> {
 
 /// 替换前停止旧版 daemon，否则后续查询仍会连到旧进程。
 fn stop_running_daemon(quiet: bool) {
-    if !transport::is_alive() {
-        return;
+    match transport::is_alive() {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => {
+            eprintln!("警告：{err}，跳过 daemon 操作");
+            return;
+        }
     }
     match transport::stop_daemon() {
         Ok(()) => {
@@ -746,7 +751,7 @@ fn backup_path(exe: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// 删除上次 Windows 更新留下的 `welink.exe.old`。每次启动时调用，开销只是一次 stat。
+/// 删除上次 Windows 更新留下的 `welink.exe.old`。仅在更新流程清理，普通查询不写程序目录。
 pub fn cleanup_previous_update() {
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {

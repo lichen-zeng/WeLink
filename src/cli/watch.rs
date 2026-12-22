@@ -33,7 +33,8 @@ fn session_source_mtime() -> u64 {
         .max(file_mtime_ns(&shm))
 }
 
-pub fn cmd_watch(
+pub(super) fn cmd_watch(
+    progress: super::new_messages::Progress,
     mut privacy: crate::ipc::selection::Privacy,
     jsonl: bool,
     interval_ms: u64,
@@ -42,7 +43,7 @@ pub fn cmd_watch(
 ) -> Result<()> {
     super::selection::load_privacy(&mut privacy)?;
     let interval = Duration::from_millis(interval_ms.max(200));
-    let path = crate::config::cli_dir().join("watch_state.json");
+    let path = progress.path("watch_state.json");
     anyhow::ensure!(limit > 0, "limit 必须为正");
     let mut last_mtime = 0;
     let mut retry_at = None;
@@ -63,7 +64,7 @@ pub fn cmd_watch(
                 debug_source: false,
             })?;
             let c = Checkpoint::take(&mut resp.data)?;
-            c.save(&path)?;
+            progress.save(&c, &path)?;
             eprintln!("已建立 baseline（{} 会话），等待新消息…", c.sessions.len());
             c
         }
@@ -128,7 +129,7 @@ pub fn cmd_watch(
             > 0)
         .then(|| std::time::Instant::now() + Duration::from_secs(30));
         if state.sessions != next.sessions {
-            next.save(&path)?;
+            progress.save(&next, &path)?;
             state = next;
         }
     }
