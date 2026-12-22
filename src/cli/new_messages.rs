@@ -3,7 +3,34 @@ use super::transport;
 use crate::ipc::Request;
 use anyhow::{Context, Result};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[derive(clap::Args)]
+pub(super) struct Progress {
+    /// 指定进度文件（例如可写工作区中的私有文件）
+    #[arg(long, value_name = "PATH")]
+    state_file: Option<PathBuf>,
+    /// 读取已有进度，但仅在内存中推进，不写进度文件
+    #[arg(long)]
+    no_save: bool,
+}
+
+impl Progress {
+    pub fn path(&self, default_name: &str) -> PathBuf {
+        self.state_file
+            .clone()
+            .unwrap_or_else(|| crate::config::cli_dir().join(default_name))
+    }
+
+    pub fn save(&self, checkpoint: &Checkpoint, path: &Path) -> Result<()> {
+        if !self.no_save {
+            checkpoint
+                .save(path)
+                .context("未保存进度，请指定可写的 --state-file 或使用 --no-save")?;
+        }
+        Ok(())
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Checkpoint {
@@ -49,14 +76,15 @@ impl Checkpoint {
     }
 }
 
-pub fn cmd_new_messages(
+pub(super) fn cmd_new_messages(
+    progress: Progress,
     mut privacy: crate::ipc::selection::Privacy,
     limit: usize,
     opts: OutputOpts,
 ) -> Result<()> {
     super::selection::load_privacy(&mut privacy)?;
     anyhow::ensure!(limit > 0, "limit 必须为正");
-    let path = crate::config::cli_dir().join("last_check.json");
+    let path = progress.path("last_check.json");
     let state = Checkpoint::load(&path)?.map(|c| c.sessions);
     let (with_meta, debug_source) = opts.request_flags();
     let mut resp = transport::send(Request::NewMessages {
@@ -75,5 +103,5 @@ pub fn cmd_new_messages(
     emit_warnings(&resp.data);
     print_response(&resp.data, &opts)?;
     std::io::Write::flush(&mut std::io::stdout())?;
-    checkpoint.save(&path)
+    progress.save(&checkpoint, &path)
 }

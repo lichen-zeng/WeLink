@@ -1,6 +1,7 @@
+use super::ipc_client;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -22,25 +23,13 @@ struct PidFile {
     exe: Option<PathBuf>,
 }
 
-/// 检查 daemon 是否存活
-pub fn is_alive() -> bool {
-    #[cfg(unix)]
-    {
-        ping_unix().unwrap_or(false)
-    }
-    #[cfg(windows)]
-    {
-        ping_windows().unwrap_or(false)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        false
-    }
+pub fn is_alive() -> Result<bool> {
+    ipc_client::probe().running()
 }
 
 /// 确保 daemon 运行，必要时自动启动
 pub fn ensure_daemon() -> Result<()> {
-    if is_alive() {
+    if is_alive()? {
         return Ok(());
     }
     eprintln!("启动 welink-daemon...");
@@ -52,7 +41,7 @@ pub fn ensure_daemon() -> Result<()> {
 pub fn stop_daemon() -> Result<()> {
     let pid_path = config::pid_path();
     let pid_file = read_pid_file(&pid_path)?;
-    let daemon_alive = is_alive();
+    let daemon_alive = is_alive()?;
 
     match pid_file {
         Some(pid_file) => {
@@ -81,37 +70,15 @@ pub fn stop_daemon() -> Result<()> {
     Ok(())
 }
 
-/// 启动 daemon 前检查 `~/.welink/` 可写，给出比"超时"更明确的错误。
-///
-/// 典型坑：旧版本 `sudo welink init` 把目录留成 root 属主，非 root 的 daemon
-/// 连 socket/log 都建不了，会静默失败 15s 超时。
+/// 只在明确选择 daemon 且服务缺失时检查写权限。
 fn preflight_cli_dir_writable() -> Result<()> {
-    let cli_dir = config::cli_dir();
-    std::fs::create_dir_all(&cli_dir)
-        .with_context(|| format!("创建 {} 失败", cli_dir.display()))?;
-
-    let probe = cli_dir.join(".daemon_probe");
-    match std::fs::File::create(&probe) {
-        Ok(_) => {
-            let _ = std::fs::remove_file(&probe);
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            let dir = cli_dir.display();
-            if cfg!(unix) {
-                bail!(
-                    "无法写入 {dir}（权限不足）\n\n\
-                     这通常是老版本的 `sudo welink init` 把目录属主留成了 root。\n\
-                     修复：\n\n    \
-                     sudo chown -R $(whoami) {dir}\n\n\
-                     （新版已修复此问题，下次 init 不会再发生）",
-                )
-            } else {
-                bail!("无法写入 {dir}: {e}")
-            }
-        }
-        Err(e) => bail!("无法写入 {}: {}", cli_dir.display(), e),
-    }
+    let dir = config::cli_dir();
+    std::fs::create_dir_all(&dir)?;
+    let probe = dir.join(format!(".daemon_probe_{}", std::process::id()));
+    std::fs::File::create_new(&probe)
+        .with_context(|| "无法创建 daemon 文件，受限环境可用 --backend direct 查询")?;
+    std::fs::remove_file(probe)?;
+    Ok(())
 }
 
 /// 启动 daemon 进程（自身二进制，设置 WELINK_DAEMON_MODE=1）
@@ -194,11 +161,10 @@ fn start_daemon() -> Result<()> {
             hinted = true;
             eprintln!("等待 welink-daemon 就绪（首次冷启动需解密数据库，可能耗时 1-2 分钟）…");
         }
-        if is_alive() {
+        if is_alive()? {
             // 仅当本进程启动的 daemon 仍在运行时才写 pid 文件；
             // 若已退出则是让位给已有实例，避免用死 PID 覆盖。
-            let child_running =
-                child_exited_at.is_none() && matches!(child.try_wait(), Ok(None));
+            let child_running = child_exited_at.is_none() && matches!(child.try_wait(), Ok(None));
             if child_running {
                 write_pid_file(child_pid, &exe)?;
             }
@@ -261,46 +227,6 @@ fn read_pid_file(path: &Path) -> Result<Option<PidFile>> {
 fn cleanup_ipc_files() {
     let _ = std::fs::remove_file(config::sock_path());
     let _ = std::fs::remove_file(config::pid_path());
-}
-
-#[cfg(unix)]
-fn ping_unix() -> Result<bool> {
-    use std::os::unix::net::UnixStream;
-    let sock_path = config::sock_path();
-    if !sock_path.exists() {
-        return Ok(false);
-    }
-    let mut stream = UnixStream::connect(&sock_path)?;
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
-    stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
-
-    let req = serde_json::to_string(&Request::Ping)? + "\n";
-    stream.write_all(req.as_bytes())?;
-
-    let mut line = String::new();
-    let mut reader = BufReader::new(&stream);
-    reader.read_line(&mut line)?;
-
-    let resp: Response = serde_json::from_str(&line)?;
-    Ok(resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true))
-}
-
-#[cfg(windows)]
-fn ping_windows() -> Result<bool> {
-    use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
-
-    let name = "welink-daemon".to_ns_name::<GenericNamespaced>()?;
-    let stream = Stream::connect(name)?;
-    let mut reader = BufReader::new(stream);
-
-    let req = serde_json::to_string(&Request::Ping)? + "\n";
-    reader.get_mut().write_all(req.as_bytes())?;
-
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-
-    let resp: Response = serde_json::from_str(&line)?;
-    Ok(resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true))
 }
 
 fn pid_belongs_to_daemon(pid_file: &PidFile) -> Result<bool> {
@@ -452,73 +378,91 @@ fn terminate_pid_windows(pid: u32) -> Result<()> {
     Ok(())
 }
 
-/// 向 daemon 发送请求并返回响应
+/// 一次 CLI 调用（含 watch 的多轮请求）共享用户选择。
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Backend {
+    #[default]
+    Auto,
+    Direct,
+    Daemon,
+}
+
+#[derive(Default)]
+struct Options {
+    backend: Backend,
+    with_meta: bool,
+}
+static OPTIONS: std::sync::OnceLock<Options> = std::sync::OnceLock::new();
+
+pub(super) fn configure(backend: Backend, with_meta: bool) {
+    OPTIONS.get_or_init(|| Options { backend, with_meta });
+}
+
+/// auto 只在业务请求发出前选择后端。权限问题不触发自启，业务错误绝不重放。
 pub fn send(req: Request) -> Result<Response> {
-    ensure_daemon()?;
-
-    #[cfg(unix)]
-    {
-        send_unix(req)
+    let opts = OPTIONS.get_or_init(Options::default);
+    if matches!(req, Request::Ping | Request::ReloadConfig) {
+        ensure_daemon()?;
+        return ipc_client::send(&req);
     }
-    #[cfg(windows)]
-    {
-        send_windows(req)
+    let started = std::time::Instant::now();
+    let mut fallback = None;
+    let direct = match opts.backend {
+        Backend::Direct => true,
+        Backend::Daemon => {
+            ensure_daemon()?;
+            false
+        }
+        Backend::Auto => {
+            let probe = ipc_client::probe();
+            if probe.allows_direct() {
+                fallback = Some(probe);
+                true
+            } else {
+                probe.running()?;
+                false
+            }
+        }
+    };
+    let source = match &req {
+        Request::Sessions { .. } | Request::Unread { .. } => Some("session"),
+        Request::Contacts { .. } => Some("contact"),
+        Request::Favorites { .. } => Some("favorite"),
+        Request::SnsFeed { .. } | Request::SnsSearch { .. } | Request::SnsNotifications { .. } => {
+            Some("sns")
+        }
+        Request::BizArticles { .. } => Some("biz_message"),
+        Request::NewMessages { .. } | Request::Attachments { .. } => Some("message_tables"),
+        Request::Extract { .. } => Some("message_resource"),
+        _ => None,
+    };
+    let mut resp = if direct {
+        crate::daemon::direct::run(req).map_err(|err| match fallback {
+            Some(probe) => anyhow::anyhow!("{probe}；direct 查询失败：{err:#}"),
+            None => anyhow::anyhow!("direct 查询失败：{err:#}"),
+        })?
+    } else {
+        ipc_client::send(&req)?
+    };
+    if opts.with_meta || resp.data.get("meta").is_some() {
+        anyhow::ensure!(resp.data.is_object(), "查询响应格式异常");
+        let meta = &mut resp.data["meta"];
+        anyhow::ensure!(meta.is_null() || meta.is_object(), "查询元数据格式异常");
+        meta["execution_backend"] = json!(if direct { "direct" } else { "daemon" });
+        meta["daemon_used"] = json!(!direct);
+        if direct {
+            meta["database_read_only"] = json!(true);
+        }
+        meta["elapsed_ms"] = json!(started.elapsed().as_millis());
+        if let Some(probe) = fallback {
+            meta["daemon_probe"] = json!(probe);
+        }
+        if let Some(source) = source {
+            meta["source"] = json!(source);
+        }
+        if meta["session_cap_reached"] == true {
+            meta["partial_reason"] = json!("recent_sessions_window");
+        }
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        bail!("不支持当前平台")
-    }
-}
-
-#[cfg(unix)]
-fn send_unix(req: Request) -> Result<Response> {
-    use std::os::unix::net::UnixStream;
-    let sock_path = config::sock_path();
-    let mut stream = UnixStream::connect(&sock_path).context("连接 daemon socket 失败")?;
-    stream.set_read_timeout(Some(Duration::from_secs(120))).ok();
-    stream
-        .set_write_timeout(Some(Duration::from_secs(120)))
-        .ok();
-
-    let req_str = serde_json::to_string(&req)? + "\n";
-    stream.write_all(req_str.as_bytes())?;
-
-    let mut line = String::new();
-    let mut reader = BufReader::new(&stream);
-    reader.read_line(&mut line)?;
-
-    let resp: Response = serde_json::from_str(&line).context("解析 daemon 响应失败")?;
-
-    if !resp.ok {
-        bail!("{}", resp.error.as_deref().unwrap_or("未知错误"));
-    }
-
-    Ok(resp)
-}
-
-#[cfg(windows)]
-fn send_windows(req: Request) -> Result<Response> {
-    use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
-
-    let name = "welink-daemon"
-        .to_ns_name::<GenericNamespaced>()
-        .context("构造 pipe name 失败")?;
-    let stream = Stream::connect(name).context("连接 daemon named pipe 失败")?;
-
-    // interprocess::Stream 同时实现 Read + Write，但需要拆分读写端
-    let mut reader = BufReader::new(stream);
-
-    let req_str = serde_json::to_string(&req)? + "\n";
-    reader.get_mut().write_all(req_str.as_bytes())?;
-
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-
-    let resp: Response = serde_json::from_str(&line).context("解析 daemon 响应失败")?;
-
-    if !resp.ok {
-        bail!("{}", resp.error.as_deref().unwrap_or("未知错误"));
-    }
-
     Ok(resp)
 }

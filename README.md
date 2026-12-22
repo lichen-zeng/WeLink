@@ -126,8 +126,8 @@ welink update --check    # 只检查有没有新版本
 ```
 
 - 无需 GitHub 账号。如果设置了 `GH_TOKEN` / `GITHUB_TOKEN` 或已登录 GitHub CLI，会优先使用它们（可避开匿名访问每小时 60 次的频率限制），失败时自动改为匿名访问。
-- 下载后会核对文件大小、GitHub 提供的 SHA-256 摘要，并运行新程序确认版本号，全部通过才替换。替换前会停止旧版 daemon，下次查询自动启动新版本。
-- 程序装在需要管理员权限的目录（如 `/usr/local/bin`）时，替换这一步会调用 `sudo`。Windows 上旧文件会改名为 `welink.exe.old`，下次运行时自动清理。
+- 下载后会核对文件大小、GitHub 提供的 SHA-256 摘要，并运行新程序确认版本号，全部通过才替换。替换前会尝试停止旧版 daemon。普通查询无需 daemon 即可直接执行，显式选择 daemon 时会按需启动。
+- 程序装在需要管理员权限的目录（如 `/usr/local/bin`）时，替换这一步会调用 `sudo`。Windows 上旧文件会改名为 `welink.exe.old`，下次运行更新命令时清理。
 - 开发版（如 `0.2.1-dev.5`）的版本号高于上一个正式版，因此会提示「无需更新」。加 `--force` 可强制重装最新正式版。
 
 `v0.2.0` 及更早版本还没有 `update` 命令，请用上面的一行命令重新安装一次。
@@ -209,7 +209,7 @@ welink doctor          # 密钥 / 分片 / SQLCipher 健康检查
 welink sessions
 ```
 
-能看到最近会话且 `welink doctor` 关键项通过即表示正常。daemon 在首次查询时自动启动。
+能看到最近会话且 `welink doctor` 关键项通过即表示正常。v0.2.2-dev.1 开始，普通查询在没有 daemon 时自动使用进程内只读后端。
 
 若 `doctor` 提示关键分片缺密钥，或 `meta.unknown_shards` 非空：
 
@@ -238,7 +238,16 @@ welink key set message/message_1.db <64hex>   # 手动写入并校验
 
 ### 消息
 
-以下示例适用于 `v0.2.1`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
+以下命令沿用 `v0.2.1` 的用法。在 `v0.2.2-dev.1` 中，Agent 沙箱拒绝 IPC 时默认切换到进程内只读查询。测试开发版可用 `--backend direct` 避免复用已运行的旧 daemon。请从第一页开始查询。
+
+```bash
+welink capabilities --json
+welink --backend direct sessions -n 5 --json
+welink timeline --full -n 10 --json --with-meta
+welink new-messages --no-save --json
+```
+
+`new-messages` 和 `watch` 可以用 `--state-file` 指定工作区内的私有进度文件，也可用 `--no-save` 跳过写回。详见[沙箱查询与验证](docs/sandbox-readonly-v0.2.2.md)。
 
 ```bash
 welink sessions                                      # 最近 20 个会话
@@ -437,12 +446,16 @@ welink daemon logs --follow
 ## 架构
 
 ```
-welink (CLI) ──Unix socket──▶ welink-daemon (后台进程)
-                              │
-                    ┌─────────┴──────────┐
-               DBCache               联系人缓存
-           (mtime 感知复用)
+welink CLI
+  ├─ direct ──────────────────────────┐
+  └─ daemon（Unix Socket / 命名管道）──┤
+                                     ▼
+                              共享查询与筛选逻辑
+                                     │
+                        SQLCipher 只读连接 / daemon 缓存
 ```
+
+默认 `auto` 复用可达的 daemon。端点缺失、连接被拒、权限不足或 Ping 超时时使用 direct。协议错误与业务错误会直接报告。可通过 `--backend auto|direct|daemon` 或 `WELINK_BACKEND` 显式指定。需要启动后台服务时运行 `welink --backend daemon sessions -n 1`。
 
 daemon 首次解密后将数据库和 mtime 持久化到 `~/.welink/cache/`。重启后 mtime 未变则直接复用，无需重解密。
 
@@ -482,7 +495,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 | `sudo welink` 提示找不到命令（Linux） | 改用 `sudo "$(command -v welink)" ...` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
-| daemon 无响应 | `welink daemon stop` 后任意查询会自动重启 |
+| daemon 无响应或 IPC 权限受限 | 用 `welink capabilities --json` 区分连接状态和文件访问能力，可用 `--backend direct` 执行查询 |
 
 ---
 

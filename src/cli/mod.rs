@@ -1,3 +1,5 @@
+mod capabilities;
+mod ipc_client;
 pub mod attachments;
 pub mod biz_articles;
 pub mod contacts;
@@ -36,6 +38,9 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "welink", version = env!("CARGO_PKG_VERSION"), about = "微令 · WeLink — 微信本地数据 CLI")]
 pub struct Cli {
+    /// 查询后端。auto 优先复用已运行的 daemon，IPC 不可用时在当前进程只读查询
+    #[arg(long, global = true, value_enum, env = "WELINK_BACKEND", default_value = "auto")]
+    backend: transport::Backend,
     /// 返回更重的 freshness/source 元数据（如 per-shard latest、cache modes）
     #[arg(long, global = true)]
     with_meta: bool,
@@ -48,6 +53,11 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 只读检查 IPC、文件和 direct 查询能力，不返回账号、路径或正文
+    Capabilities {
+        #[arg(long)]
+        json: bool,
+    },
     /// 初始化：检测数据目录并扫描加密密钥
     Init {
         /// 强制重新扫描（与已有有效密钥合并，不会因部分失败而清空）
@@ -163,6 +173,8 @@ enum Commands {
     /// 获取自上次检查以来的新消息
     NewMessages {
         #[command(flatten)]
+        progress: new_messages::Progress,
+        #[command(flatten)]
         privacy: Privacy,
         /// 每批目标条数，保留末秒内的全部消息
         #[arg(short = 'n', long, default_value = "200", value_parser = selection::positive_limit)]
@@ -266,6 +278,8 @@ enum Commands {
     },
     /// 实时监听新消息（轮询 session.db）
     Watch {
+        #[command(flatten)]
+        progress: new_messages::Progress,
         #[command(flatten)]
         privacy: Privacy,
         /// 每条消息输出一行紧凑 JSON
@@ -443,8 +457,10 @@ pub enum DaemonCommands {
 }
 
 pub fn run() {
-    update::cleanup_previous_update();
     let cli = Cli::parse();
+    if matches!(cli.command, Commands::Update { .. }) {
+        update::cleanup_previous_update();
+    }
     if let Err(e) = dispatch(cli) {
         eprintln!("错误: {}", e);
         std::process::exit(1);
@@ -452,9 +468,11 @@ pub fn run() {
 }
 
 fn dispatch(cli: Cli) -> Result<()> {
+    transport::configure(cli.backend, cli.with_meta || cli.debug_source);
     let base_with_meta = cli.with_meta;
     let base_debug_source = cli.debug_source;
     match cli.command {
+        Commands::Capabilities { json } => capabilities::run(json),
         Commands::Init {
             force,
             hook_seconds,
@@ -543,7 +561,8 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Members { chat, json } => members::cmd_members(chat, json),
-        Commands::NewMessages { privacy, limit, json } => new_messages::cmd_new_messages(
+        Commands::NewMessages { privacy, progress, limit, json } => new_messages::cmd_new_messages(
+            progress,
             privacy,
             limit,
             OutputOpts {
@@ -626,12 +645,14 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Watch {
+            progress,
             privacy,
             jsonl,
             interval,
             limit,
             json,
         } => watch::cmd_watch(
+            progress,
             privacy,
             jsonl,
             interval,
