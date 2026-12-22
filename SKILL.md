@@ -141,7 +141,7 @@ sudo "$(command -v welink)" init
 welink init
 ```
 
-初始化完成后，后续查询**无需 sudo**，daemon 在首次调用时自动启动；日常查询**不要求微信进程一直运行**。
+初始化完成后，后续查询**无需 sudo**，也**不要求微信进程一直运行**。查询默认自动选择后端：已有可用的 daemon 时复用它，否则直接在当前进程内只读查询（见下文「查询后端与沙箱」）。
 
 预检：
 
@@ -160,7 +160,7 @@ welink key list --json
 
 ### 会话与消息
 
-以下示例适用于 `v0.2.1`。切换开发版本后先运行 `welink daemon stop`，下次查询会启动对应版本的后台。请从第一页开始查询。
+以下示例适用于 `v0.2.2`。升级后若有旧版 daemon 仍在运行，先运行 `welink daemon stop`，或用 `--backend direct` 跳过它。请从第一页开始查询。
 
 ```bash
 # 最近 20 个会话
@@ -402,6 +402,37 @@ welink update                  # 升级到最新正式版
 
 ---
 
+## 查询后端与沙箱
+
+Agent 在沙箱中运行时，常常能读文件但不能连接本地 socket / 命名管道。WeLink 会自动处理这种情况：
+
+- 默认 `--backend auto`：先 Ping 一次 daemon，可用就复用；端点缺失、连接被拒、权限受限或超时，就在当前进程内以只读方式查询。普通查询不会启动、清理或停止 daemon。
+- `--backend direct`：完全不使用 IPC。只允许读文件的环境可以设置环境变量 `WELINK_BACKEND=direct`。
+- `--backend daemon`：只用 daemon，必要时启动它（例如 `welink --backend daemon sessions -n 1`）。
+- 优先级：`--backend` 参数 > `WELINK_BACKEND` 环境变量 > 默认 `auto`。
+
+先运行能力探测，再决定怎么查。它只报告能力和错误类别，不返回姓名、账号、路径或正文：
+
+```bash
+welink capabilities --json
+```
+
+检查 `recommended_backend`（`daemon` / `direct` / `null`）、`capabilities.direct_query_verified`、`daemon.connection_state` 和 `daemon.errno`。`recommended_backend` 为 `null` 时说明配置、密钥或数据库不可读，先按「初始化」处理。
+
+带 `meta` 的查询会返回 `execution_backend`（实际走的是 `direct` 还是 `daemon`）、`daemon_used` 和 `elapsed_ms`。
+
+增量命令在沙箱中写不了用户目录时：
+
+```bash
+welink new-messages --no-save -n 20 --json                    # 读进度但不写回（重复运行可能返回相同消息）
+welink new-messages --state-file ./private/inbox.json --json  # 进度写到工作区内的私有文件
+welink watch --state-file ./private/watch.json --jsonl
+```
+
+进度文件含会话标识和时间，不要加入版本控制或分享。`export` 与 `media export` 仍需要对输出路径有写权限，可写到工作区内，或让 `export` 直接输出到 stdout。详见[沙箱查询与验收](docs/sandbox-readonly-v0.2.2.md)。
+
+---
+
 ## Agent 使用建议
 
 列表结果包含 `count` 和对应的数组。`sessions` 和 `unread` 用 `sessions`，`contacts` 用 `contacts`，`members` 用 `members`，`favorites` 用 `items`，`articles` 用 `articles`，`media list` 用 `attachments`。
@@ -448,7 +479,7 @@ CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确
 
 **`welink update` 提示 HTTP 403 / 429**：匿名访问超出 GitHub 频率限制，稍后重试，或设置 `GH_TOKEN`。
 
-**daemon 无响应**：`welink daemon stop` 后重新调用任意命令自动重启。
+**daemon 无响应 / 沙箱里连不上 daemon**：运行 `welink capabilities --json` 区分 IPC 状态和文件读取能力；查询可加 `--backend direct`（或设置 `WELINK_BACKEND=direct`）绕过 daemon。需要重启 daemon 时，先 `welink daemon stop`，再 `welink --backend daemon sessions -n 1`。
 
 **找不到聊天**：用 `welink contacts --query` 确认昵称/备注名，或用微信 ID 直接查询。
 

@@ -55,6 +55,7 @@ pub struct Cli {
 enum Commands {
     /// 只读检查 IPC、文件和 direct 查询能力，不返回账号、路径或正文
     Capabilities {
+        /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
     },

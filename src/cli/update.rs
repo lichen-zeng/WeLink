@@ -196,7 +196,7 @@ fn print_report(report: &UpdateReport, json: bool, check: bool) -> Result<()> {
                 "✓ 已更新：welink {} → {}（{}）",
                 report.current_version, report.latest_version, report.executable
             );
-            println!("下次查询时会自动启动新版本的 welink-daemon。");
+            println!("之后的查询会使用新版本。");
         }
         "update_available" => {
             println!(
