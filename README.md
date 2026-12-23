@@ -499,10 +499,9 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 ---
 
-## 从 v0.1.x 升级与发行说明
+## 发行说明
 
-- **版本规划**：`v0.1.0` / `v0.1.1` 为旧架构正式版本（已归档至 `legacy/v0.1` 分支）；`v0.2.0-dev.1` 为新架构品牌迁移开发版本；`v0.2.0` 为新架构初始基线；`v0.2.1` 增加精确查询、筛选导出与 `welink update` 自更新。`v0.2.2` 增加沙箱友好的进程内只读查询（`--backend`）、`welink capabilities` 能力探测，以及 `--state-file` / `--no-save` 增量进度控制。
-- **自动更新**：新架构从 `v0.2.1` 起提供 `welink update`，直接下载 Release 中的裸二进制（`welink-macos-arm64`、`welink-windows-x86_64.exe` 等）并校验 SHA-256。旧版 `v0.1.1` 的 `welink update` 只识别带版本号的压缩包（如 `welink-v0.2.0-macos-arm64.tar.gz`），`v0.2.0` 没有 `update` 命令，因此从这两个版本升级时，需要用[一行命令安装](#方式二一行命令安装)重新安装一次，之后即可使用 `welink update`。
+- **版本规划**：`v0.2.0` 为当前架构的初始版本；`v0.2.1` 增加精确查询、筛选导出与 `welink update` 自更新。`v0.2.2` 增加沙箱友好的进程内只读查询（`--backend`）、`welink capabilities` 能力探测，以及 `--state-file` / `--no-save` 增量进度控制。
 - **配置文件优先级**。WeLink 依次查找当前工作目录、可执行文件所在目录和 `~/.welink/` 中的 `config.json`，使用第一份存在的文件。虽然用户目录和后台服务名称与 `wx-cli-again` 分开，前两个目录中的同名配置仍可能被两者共用。请勿在不可信的项目目录中运行查询。
 - **npm**：WeLink 程序本身不通过 npm 分发，请用上面的安装脚本或 Release 安装；npm 只用于通过 `npx skills` 安装 Skill。CI 中的 npm 发布任务已停用，`npm/` 下的包元数据均标记为 `"private": true`。
 
