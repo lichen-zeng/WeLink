@@ -508,16 +508,6 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 ---
 
-## 贡献者
-
-微令由以下三位共同完成：
-
-- **Luke**（[lichen-zeng](https://github.com/lichen-zeng)）：项目发起人与维护者，负责产品方向、测试与发布
-- **Claude**（Anthropic）：参与开发，包括 `welink update` 自更新、安装脚本与中文文档
-- **Codex**（OpenAI）：参与开发，包括新架构迁移、查询与导出能力、沙箱只读查询
-
----
-
 ## 致谢与许可证
 
 本项目 `v0.2.0` 新架构基于 [jackwener/wx-cli-again](https://github.com/jackwener/wx-cli-again)（`v0.6.4`，提交 `8999a6d624404c6870294446a31f3a44f991d23c`）在 Apache-2.0 许可证下迁移品牌而来，原始版权归上游作者所有，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
